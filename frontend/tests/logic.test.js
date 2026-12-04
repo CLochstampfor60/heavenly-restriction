@@ -17,6 +17,7 @@ import {
   circuitPhases,
   groupOf,
   isAddedId,
+  missedState,
   nextAddedId,
   placeAdded,
   phaseAt,
@@ -494,4 +495,12 @@ test('switched to another day: only its slots show, with the exercises added tod
   assert.deepEqual(visibleIds(rows, { group: 'D2' }), ['D2-1', 'A-1']);
   assert.deepEqual(visibleIds(rows), ['1', 'A-1']);
   assert.deepEqual(visibleIds(rows, { group: 'T' }), ['T-1', 'T-A-2']);
+});
+
+test('a day saved on the phone becomes the server state; an untouched day is not sent', () => {
+  const slots = { 1: { status: 'done', swappedTo: null, doneAs: 7, later: false, planned: 4 } };
+  const body = missedState({ date: '2026-11-24', slots, order: ['1'], cardio: { cardio1: 'done' }, finished: true });
+  assert.deepEqual(body.slots['1'], { status: 'done', swapped_to: null, done_as: 7, later: false, planned_sets: 4 });
+  assert.equal(body.finished, true);
+  assert.equal(missedState({ slots: { 1: { status: 'todo' } }, cardio: { cardio1: 'todo' }, finished: false }), null);
 });

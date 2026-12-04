@@ -76,6 +76,33 @@ export function statusAfterLog(sets) {
   return sets.some((s) => s.status === 'todo') ? 'active' : 'done';
 }
 
+// ---------- A day saved on this phone, as the server's session state ----------
+
+// Null when nothing was done that day: an untouched copy must not overwrite anything.
+export function missedState(row) {
+  const slots = Object.entries(row.slots ?? {});
+  const cardio = row.cardio ?? {};
+  const used =
+    row.finished || row.startedAt || slots.some(([, s]) => s.status !== 'todo') || Object.values(cardio).some((c) => c !== 'todo');
+  if (!used) return null;
+  return {
+    gear: row.gear ?? {},
+    cardio,
+    cardio_log: row.cardioLog ?? {},
+    finished: !!row.finished,
+    rest_timer: row.restToday ?? null,
+    started_at: row.startedAt ?? null,
+    finished_at: row.finishedAt ?? null,
+    order: row.order ?? [],
+    slots: Object.fromEntries(
+      slots.map(([id, s]) => [
+        id,
+        { status: s.status, swapped_to: s.swappedTo ?? null, done_as: s.doneAs ?? null, later: !!s.later, planned_sets: s.planned ?? null },
+      ]),
+    ),
+  };
+}
+
 // ---------- Exercises added to today ----------
 
 // Their slots have keys like "A-1", or "T-A-1" when added in travel mode (the server knows both).

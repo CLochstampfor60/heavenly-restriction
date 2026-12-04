@@ -33,6 +33,8 @@ change how things work.
 ### Fixed
 - The theme and accent no longer go back to the old ones when the app is closed within about a minute
   of changing them. The browser was still holding the change in memory; it is now saved at once.
+- Statuses, swaps, cardio, workout times and Finish reach the server again: since 0.6.0 only the logged
+  sets did. The phone still has those days and sends them once, the first time it opens this version.
 
 ### Removed
 - The unused option that let a line chart's axis go below 0. Every chart starts at 0 or above, as

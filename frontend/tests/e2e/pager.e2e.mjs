@@ -1360,3 +1360,65 @@ test("Today's menu leads to Settings, and an added exercise follows a switch", a
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.deepEqual(errors, []);
 });
+
+// ---------- Sync with the server ----------
+
+// Real mode against a made-up API answered here: nothing leaves the browser.
+test("the day's state reaches the server, and days an older version never sent are sent again once", async () => {
+  const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
+  await context.addInitScript(() => delete Navigator.prototype.serviceWorker); // it would answer instead of the routes below
+  const page = await context.newPage();
+  const errors = [];
+  const puts = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => /Could not (queue|send)/.test(m.text()) && errors.push(m.text()));
+  const exercise = { id: 1, name: 'Made-up Row', region: 'Back', muscle: 'Lats', last: [], swaps: [], same: [], pinned: [] };
+  const slot = {
+    key: '1', block: 'main', exercise_id: 1, code: '1', loggable: true, optional: false, sets_min: 3, sets_max: 3, sets_text: '3',
+    measure: 'reps', target_min: 8, target_max: 10, per_side: false, target_text: '8-10', display_name: exercise.name,
+  };
+  const day = { key: 'd', weekday: 0, name: 'Made-up day', notes: [] };
+  const cardio = [{ mode: 'Bike', minutes_min: 20, minutes_max: 20, settings: {} }];
+  const replies = {
+    '/api/auth/status': { authenticated: true, setup_required: false },
+    '/api/today': { version: 'v1', day, slots: [slot], cardio, travel: null, exercises: { 1: exercise }, session: null },
+    '/api/plans': { days: [{ ...day, slots: [slot], cardio }], exercises: { 1: exercise } },
+    '/api/exercises': { exercises: [] },
+  };
+  await context.route('**/api/**', (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (request.method() === 'PUT') puts.push({ pathname, body: request.postDataJSON() });
+    return route.fulfill({ json: replies[pathname] ?? {} });
+  });
+  const sent = (date) => puts.filter((p) => p.pathname === `/api/sessions/${date}`);
+  const until = async (ok) => {
+    for (let k = 0; k < 50 && !ok(); k++) await page.waitForTimeout(100);
+    assert.ok(ok());
+  };
+  await page.goto(`${BASE}/#/`);
+  await page.getByRole('button', { name: 'Mark Bike done' }).click();
+  await until(() => puts.some((p) => p.pathname.startsWith('/api/sessions/') && p.body.cardio?.cardio1 === 'done'));
+
+  // What an older version left behind: the day on the phone, never sent.
+  await page.evaluate(async () => {
+    const open = indexedDB.open('heavenly-restriction-live');
+    const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+    const tx = idb.transaction(['sessions', 'prefs'], 'readwrite');
+    const row = (date, status) => ({ date, order: ['1'], slots: { 1: { status } }, cardio: {}, finished: status === 'done' });
+    tx.objectStore('sessions').put(row('2026-11-24', 'done'));
+    tx.objectStore('sessions').put(row('2026-11-25', 'todo'));
+    tx.objectStore('prefs').delete('stateResent');
+    await new Promise((ok) => (tx.oncomplete = ok));
+    idb.close();
+  });
+  await page.reload();
+  await until(() => sent('2026-11-24').length === 1);
+  assert.equal(sent('2026-11-24')[0].body.finished, true);
+  await page.reload();
+  await page.waitForSelector('.app__bar');
+  await page.waitForTimeout(500);
+  assert.equal(sent('2026-11-24').length, 1);
+  assert.equal(sent('2026-11-25').length, 0);
+  assert.deepEqual(errors, []);
+});

@@ -9,6 +9,7 @@ import { checkAuth, needsSignIn } from './stores/auth.svelte.js';
 import { loadDeleted } from './stores/deleted.svelte.js';
 import { restoreSettings, watchSystemTheme } from './settings.svelte.js';
 import { loadPrefs } from './stores/prefs.svelte.js';
+import { resendMissedDays } from './stores/resend.js';
 import { checkPersistence } from './stores/storage.svelte.js';
 import { registerServiceWorker } from './stores/updates.svelte.js';
 import { loadToday } from './stores/workout.svelte.js';
@@ -32,6 +33,7 @@ async function start() {
   await loadPrefs(); // before loadToday, so a rest timer left running obeys the setting
   await loadDeleted(); // sets deleted from history stay hidden, offline too
   await loadToday();
+  await resendMissedDays();
   mount(App, { target });
 }
 start();

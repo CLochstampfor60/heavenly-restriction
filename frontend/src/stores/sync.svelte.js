@@ -72,7 +72,9 @@ let queued = Promise.resolve();
 // `coalesce`: a later entry with the same key replaces an unsent earlier one.
 export function enqueue(entry) {
   if (isDemo()) return Promise.resolve();
-  queued = queued.then(() => write(entry));
+  // A plain copy, taken now: IndexedDB refuses Svelte's state objects, and the change would be lost.
+  const plain = $state.snapshot(entry);
+  queued = queued.then(() => write(plain));
   return queued;
 }
 
