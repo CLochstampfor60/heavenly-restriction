@@ -7,6 +7,9 @@ Day status (calendar and week meter):
 - skip:    a past lifting day with nothing logged.
 - cardio:  a non-lifting day with cardio ticked done.
 - rest:    a past non-lifting day without cardio.
+A day is judged by the workout actually used: with the travel routine, its own required slots (the
+key movements only, when Short on time was on). Such days are also listed in `travel_days`.
+Travel sets count toward the week's sets per muscle, never toward lifts, charts or records.
 Days before the first session ever have no status, so a new install is not a wall of skips.
 """
 
@@ -18,7 +21,7 @@ from datetime import timedelta
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
-from app.api import DAY_NAMES, DB, active_version, list_metrics
+from app.api import DAY_NAMES, DB, active_version, list_metrics, travel_day
 from app.models import (
     Exercise,
     ProgramDay,
@@ -42,10 +45,10 @@ def month_start(d: Date, back: int = 0) -> Date:
     return Date(y, m, 1)
 
 
-def required_keys(day: ProgramDay | None) -> set[str]:
+def required_keys(day: ProgramDay | None, short: bool = False) -> set[str]:
     if day is None:
         return set()
-    return {s.key for s in day.slots if s.loggable and not s.optional}
+    return {s.key for s in day.slots if s.loggable and not s.optional and (s.short or not short)}
 
 
 def cardio_minutes(
@@ -88,7 +91,13 @@ def progress(date: Date, db: DB) -> dict:
     sessions = {s.date: s for s in db.scalars(select(WorkoutSession))}
     first_ever = min(sessions) if sessions else None
     stops = {s.session_id for s in db.scalars(select(StopEvent))}
-    logged = set(db.scalars(select(SetLog.session_id).distinct()))
+    logged = set(tuple(r) for r in db.execute(select(SetLog.session_id, SetLog.travel).distinct()))
+
+    def used(s: WorkoutSession, travel: bool) -> bool:
+        """Anything logged, ticked or skipped in the gym (or the travel) workout."""
+        return (s.id, travel) in logged or any(
+            x.status != "todo" for x in s.slots if x.travel == travel
+        )
 
     def day_of(d: Date) -> ProgramDay | None:
         s = sessions.get(d)
@@ -109,8 +118,11 @@ def progress(date: Date, db: DB) -> dict:
             by_key = {x.slot_key: x.status for x in s.slots}
             if need and (s.finished or all(by_key.get(k) in ENDED for k in need)):
                 return "done"
-            touched = s.id in logged or any(v != "todo" for v in by_key.values())
-            if need and touched:
+            if used(s, travel=True):
+                keys = required_keys(travel_day(db, s), s.short)
+                ended = s.finished or all(by_key.get(k) in ENDED for k in keys)
+                return "done" if ended else "partial"
+            if need and used(s, travel=False):
                 return "partial"
         if need:
             return "skip" if d < date else None
@@ -130,6 +142,8 @@ def progress(date: Date, db: DB) -> dict:
     for k in range(monthrange(date.year, date.month)[1]):
         d = first + timedelta(days=k)
         calendar[d.isoformat()] = status(d)
+
+    travel_days = sorted(d.isoformat() for d, s in sessions.items() if used(s, travel=True))
 
     # ---- workout time per day (this month and this week), from timestamps: nothing entered
     set_times: dict[int, list] = defaultdict(list)
@@ -182,7 +196,7 @@ def progress(date: Date, db: DB) -> dict:
     rows = db.execute(
         select(SetLog.exercise_id, func.count(func.distinct(SetLog.session_id)))
         .join(WorkoutSession)
-        .where(WorkoutSession.date >= since, WorkoutSession.date <= date)
+        .where(WorkoutSession.date >= since, WorkoutSession.date <= date, ~SetLog.travel)
         .group_by(SetLog.exercise_id)
         .order_by(func.count(func.distinct(SetLog.session_id)).desc(), SetLog.exercise_id)
     ).first()
@@ -190,7 +204,7 @@ def progress(date: Date, db: DB) -> dict:
     if rows is not None:
         ex = db.get(Exercise, rows[0])
         per_session: dict[Date, list[SetLog]] = defaultdict(list)
-        for s in db.scalars(select(SetLog).join(WorkoutSession).where(SetLog.exercise_id == ex.id)):
+        for s in db.scalars(select(SetLog).where(SetLog.exercise_id == ex.id, ~SetLog.travel)):
             per_session[db.get(WorkoutSession, s.session_id).date].append(s)
         points = sorted((d, session_value(ex, sets)) for d, sets in per_session.items())
         this_month = (date.year, date.month)
@@ -228,13 +242,13 @@ def progress(date: Date, db: DB) -> dict:
     lift_rows = db.execute(
         select(SetLog, WorkoutSession.date)
         .join(WorkoutSession, WorkoutSession.id == SetLog.session_id)
-        .where(WorkoutSession.date >= year_ago, WorkoutSession.date <= date)
+        .where(WorkoutSession.date >= year_ago, WorkoutSession.date <= date, ~SetLog.travel)
         .order_by(WorkoutSession.date, SetLog.set_index)
     ).all()
     stop_rows = db.execute(
         select(StopEvent, WorkoutSession.date)
         .join(WorkoutSession, WorkoutSession.id == StopEvent.session_id)
-        .where(WorkoutSession.date >= year_ago, WorkoutSession.date <= date)
+        .where(WorkoutSession.date >= year_ago, WorkoutSession.date <= date, ~StopEvent.travel)
     ).all()
     by_ex: dict[int, dict[Date, dict]] = defaultdict(dict)
     for s, d in lift_rows:
@@ -311,6 +325,7 @@ def progress(date: Date, db: DB) -> dict:
         "lifting_weekdays": lifting,
         "week": week,
         "calendar": calendar,
+        "travel_days": travel_days,
         "durations": durations,
         "lifts": lifts,
         "pr_days": pr_days,

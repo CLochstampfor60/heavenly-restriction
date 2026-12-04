@@ -17,7 +17,11 @@
   // Assisted: less assistance is the improvement.
   const better = (delta) => (ex.assisted ? delta < 0 : delta > 0);
   const sessions = $derived(sessionsFor(id));
-  const live = $derived(sessions.filter((s) => !s.stop && s.top));
+  // The chart and the numbers on top compare gym sessions; a movement only ever done on travel
+  // shows its travel ones. The list below has every session.
+  const gym = $derived(sessions.filter((s) => !s.travel));
+  const charted = $derived(gym.length ? gym : sessions);
+  const live = $derived(charted.filter((s) => !s.stop && s.top));
   const best = $derived(live.reduce((a, s) => (!a || s.e1 > a.e1 ? s : a), null));
   const latest = $derived(live.at(-1));
   const gain = $derived(live.length > 1 ? latest.e1 - live[0].e1 : 0);
@@ -27,22 +31,22 @@
 
   let metric = $state('top'); // 'top' or 'e1'; e1 only for weighted reps
   let picked = $state(null);
-  const sel = $derived(picked ?? sessions.length - 1);
-  const cur = $derived(sessions[sel]);
+  const sel = $derived(picked ?? charted.length - 1);
+  const cur = $derived(charted[sel]);
 
   const points = $derived(
-    sessions.map((s) => ({
+    charted.map((s) => ({
       x: shortDate(s.date),
       value: rule.e1 && metric === 'top' && s.top?.w ? s.top.w : s.e1,
       pr: s.pr,
       stopped: !!s.stop,
     })),
   );
-  const stopCount = $derived(sessions.filter((s) => s.stop).length);
+  const stopCount = $derived(charted.filter((s) => s.stop).length);
   const measure = $derived(!rule.e1 ? rule.label : metric === 'top' ? 'Top set' : 'Est. 1RM');
   const chartAria = $derived(
     live.length
-      ? `${measure} over ${sessions.length} sessions, from ` +
+      ? `${measure} over ${charted.length} sessions, from ` +
           `${fmt1(points.find((p) => !p.stopped).value)} to ${fmt1(points.findLast((p) => !p.stopped).value)} ${rule.unit === 's' ? 'seconds' : 'pounds'}` +
           (stopCount ? `, ${stopCount} stop event${stopCount > 1 ? 's' : ''}` : '')
       : '',
@@ -192,9 +196,12 @@
   <section class="stack" aria-labelledby="history-h">
     <div class="section-head">
       <h2 id="history-h" class="heading screen-title">
-        {sessions.length ? `${measure}, last ${sessions.length} session${sessions.length > 1 ? 's' : ''}` : 'History'}
+        {charted.length ? `${measure}, last ${charted.length} session${charted.length > 1 ? 's' : ''}` : 'History'}
       </h2>
     </div>
+    {#if gym.length && gym.length < sessions.length}
+      <span class="meta">Gym sessions only. Travel ones are in the list below and never count as a PR.</span>
+    {/if}
     {#if sessions.length && rule.e1}
       <div class="hr-seg" role="group" aria-label="Chart measure">
         <button class="hr-seg__btn" aria-pressed={metric === 'top'} onclick={() => (metric = 'top')}>Top set</button>
@@ -231,10 +238,11 @@
   {#if recent.length}
     <section class="stack" aria-labelledby="recent-h">
       <h2 id="recent-h" class="heading screen-title">Recent sessions</h2>
-      {#each recent as s (s.date)}
+      {#each recent as s (`${s.date}${s.travel}`)}
         <div class="session-row" class:session-row--stop={s.stop}>
           <div class="section-head">
             <span class="hr-eyebrow eyebrow-strong">{longDate(s.date)}{s.today ? ' · today' : ''}</span>
+            {#if s.travel}<span class="meta eyebrow-icon"><Icon name="travel" />Travel</span>{/if}
             {#if s.duration}<span class="meta hr-num" aria-label="Time on this exercise: {formatDuration(s.duration)}">{formatDuration(s.duration)}</span>{/if}
             {#if s.pr}<span class="hr-pr hr-pr--quiet"><Icon name="bolt" />PR</span>{/if}
             {#if s.stop}<span class="hr-chip hr-chip--stopped"><Icon name="stop" />Stopped</span>{/if}

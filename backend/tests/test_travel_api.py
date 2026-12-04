@@ -125,3 +125,69 @@ def test_library_and_card_name_the_travel_routine(travel) -> None:
     card = travel.get(f"/api/exercises/{rows['Demo Plank']['id']}").json()
     assert {"day": "Travel", "code": "4", "sets_text": "1", "target_text": "35 s",
             "optional": False} in card["plan"]  # fmt: skip
+
+
+def log_gym(client, key, ex, k, on, **values):
+    body = {"client_id": f"{on}/{key}/{k}", "slot_key": key, "exercise_id": ex, "set_index": k}
+    r = client.post(f"/api/sessions/{on}/sets", json={**body, **values})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_travel_sets_are_never_prs_and_gym_sets_ignore_them(travel) -> None:
+    ex = today(travel)["slots"][1]["exercise_id"]
+    key = today(travel)["slots"][1]["key"]
+    week = [MON + timedelta(days=7 * k) for k in range(4)]
+    log_gym(travel, key, ex, 0, week[0], weight_lb=50, reps=10)
+    assert not log_travel(travel, "T-1", ex, 0, on=week[1], weight_lb=90, reps=10)["is_pr"]
+    better = log_gym(travel, key, ex, 0, week[2], weight_lb=55, reps=10)
+    assert better["is_pr"]  # better than the gym's 50, whatever was done while away
+    # Worked out again after a delete: the same answer.
+    log_gym(travel, key, ex, 1, week[2], weight_lb=55, reps=8)
+    travel.delete(f"/api/sets/{week[2]}/{key}/1")
+    card = travel.get(f"/api/exercises/{ex}").json()
+    assert [(s["travel"], [x["is_pr"] for x in s["sets"]]) for s in card["sessions"]] == [
+        (False, [False]),
+        (True, [False]),
+        (False, [True]),
+    ]
+    data = travel.get("/api/progress", params={"date": week[3].isoformat()}).json()
+    lift = next(x for x in data["lifts"] if x["exercise_id"] == ex)
+    assert [s["date"] for s in lift["sessions"]] == [week[0].isoformat(), week[2].isoformat()]
+    assert data["records"][0]["set"]["w"] == 55
+    assert data["travel_days"] == [week[1].isoformat()]
+
+
+def test_one_exercise_in_both_workouts_of_a_day_is_two_entries(travel) -> None:
+    slot = today(travel)["slots"][1]
+    log_gym(travel, slot["key"], slot["exercise_id"], 0, MON, weight_lb=50, reps=10)
+    log_travel(travel, "T-1", slot["exercise_id"], 0, reps=12)
+    sessions = travel.get(f"/api/exercises/{slot['exercise_id']}").json()["sessions"]
+    assert [(s["travel"], len(s["sets"])) for s in sessions] == [(False, 1), (True, 1)]
+
+
+def progress_on(client, on) -> dict:
+    return client.get("/api/progress", params={"date": on.isoformat()}).json()
+
+
+def test_a_travel_day_is_judged_by_the_travel_routine(travel) -> None:
+    slots = [s for s in today(travel)["travel"]["slots"] if s["loggable"]]
+    log_travel(travel, slots[0]["key"], slots[0]["exercise_id"], 0, reps=10)
+    data = progress_on(travel, MON)
+    assert (data["calendar"][MON.isoformat()], data["travel_days"]) == ("partial", [f"{MON}"])
+    # Short on time: the key movements are the whole workout.
+    done = {s["key"]: {"status": "done"} for s in slots if s["short"]}
+    travel.put(f"/api/sessions/{MON}", json={"slots": done})
+    assert progress_on(travel, MON)["calendar"][MON.isoformat()] == "partial"
+    travel.put(f"/api/sessions/{MON}", json={"short": True})
+    assert progress_on(travel, MON)["calendar"][MON.isoformat()] == "done"
+
+
+def test_a_travel_workout_on_a_day_without_a_gym_one_counts_too(travel) -> None:
+    ex = exercise(today(travel, TUE), "Demo Strap Row")
+    log_travel(travel, "T-1", ex, 0, on=TUE, reps=10)
+    assert progress_on(travel, TUE)["calendar"][TUE.isoformat()] == "partial"
+    travel.put(f"/api/sessions/{TUE}", json={"finished": True})
+    data = progress_on(travel, TUE)
+    assert data["calendar"][TUE.isoformat()] == "done"
+    assert data["lift"] is None and data["lifts"] == []  # nothing to compare in the gym

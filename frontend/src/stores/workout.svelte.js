@@ -616,14 +616,24 @@ export function requiredIds() {
 
 // How today stands for the calendar: null until something is logged, then partial, then
 // done or stop once every exercise has ended (stop wins if any exercise was stopped).
+// The gym and the travel workout are each judged by their own slots, whichever one is showing.
 export function dayStatus() {
-  const slots = requiredIds().map((id) => day.slots[id]);
   const all = Object.values(day.slots);
-  const ended = slots.every((s) => ENDED.includes(s.status)) || day.finished;
-  const stopped = all.some(hasStop);
-  if (ended && slots.length) return stopped ? 'stop' : 'done';
-  if (stopped) return 'stop';
+  if (all.some(hasStop)) return 'stop';
+  const ended = [false, true].some((travel) => {
+    const slots = all.filter(
+      (s) => isTravelId(s.id) === travel && s.plan.loggable && !s.plan.optional && (!travel || !day.short || s.plan.short),
+    );
+    const begun = !travel || all.some((s) => isTravelId(s.id) && s.status !== 'todo');
+    return begun && slots.length > 0 && (day.finished || slots.every((s) => ENDED.includes(s.status)));
+  });
+  if (ended) return 'done';
   return all.some((s) => s.doneAs) ? 'partial' : null;
+}
+
+// Something was logged, ticked or skipped in today's travel workout.
+export function traveledToday() {
+  return Object.values(day.slots).some((s) => isTravelId(s.id) && (s.doneAs != null || s.status !== 'todo'));
 }
 
 // The exercise a set was logged under (a rotating slot has several).
@@ -631,16 +641,17 @@ export function setExercise(slot, set) {
   return set.ex ?? slot.doneAs;
 }
 
-// Completed sets logged today under this exercise, in program order.
-export function todaySets(exerciseId) {
+// Completed gym sets logged today under this exercise, in program order.
+function todaySets(exerciseId) {
   return day.order
+    .filter((id) => !isTravelId(id))
     .map((id) => day.slots[id])
     .flatMap((s) => s.sets.filter((set) => isLogged(set) && setExercise(s, set) === exerciseId));
 }
 
-// Every completed set before this one: past sessions without a stop, last time, and today.
+// Every completed gym set before this one: past sessions without a stop, last time, and today.
 function priorSets(exerciseId) {
-  const past = (HISTORY[exerciseId] ?? []).flatMap((s) =>
+  const past = (HISTORY[exerciseId] ?? []).filter((s) => !s.travel).flatMap((s) =>
     s.sets.filter((_, k) => k !== s.stop?.set).map(([w, r, sec]) => ({ w, r, s: sec })),
   );
   return [...(CATALOG[exerciseId].last ?? []), ...past, ...todaySets(exerciseId)];
@@ -867,6 +878,7 @@ export function logSet(slotId, { w, r, s, rir }) {
   const m = measureFor(slot);
   const value = m.measure === 'seconds' ? { w, s, r: null } : { w, r, s: null };
   const pr =
+    !isTravelId(slotId) && // travel sets never count toward gym PRs
     !stoppedToday(ex.id) &&
     isPr(value, priorSets(ex.id), { assisted: m.assisted, measure: m.measure, repFloor: m.min });
   const wasDone = slot.status === 'done' && !slot.sets.some((x) => x.status === 'todo');

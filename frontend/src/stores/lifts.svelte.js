@@ -1,6 +1,6 @@
 // Every lift with sessions, for the Progress › Lift tab: real mode from /api/progress `lifts`
 // (set by set, so deleted sets drop out here too), demo mode from the made-up history; both plus
-// today's live session from this phone. [{ id, name, assisted, measure, unit, label, sessions }]
+// today's live session from this phone. Gym sessions only: travel ones are on the exercise's card. [{ id, name, assisted, measure, unit, label, sessions }]
 import { dateKey } from '../db.js';
 import { sessionsFor } from './history.js';
 import { CATALOG, HISTORY } from './source.svelte.js';
@@ -54,7 +54,7 @@ export function allLifts(api) {
     .filter((id) => catalog[id])
     .map((id) => {
       const ex = catalog[id];
-      const sessions = sessionsFor(id, history, catalog, true);
+      const sessions = sessionsFor(id, history, catalog, true).filter((s) => !s.travel);
       // The catalog's region reads "Back › Lats"; the API's lifts carry just "Back".
       const region = (ex.region ?? 'Other').split(' › ')[0];
       return { id, name: ex.name, region, assisted: !!ex.assisted, measure: ex.measure ?? 'reps', ...describe(ex, sessions), sessions };

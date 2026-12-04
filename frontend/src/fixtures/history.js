@@ -1,6 +1,11 @@
 // Made-up past sessions, oldest first. Each exercise's newest session matches its `last` in demo.js.
 // sets are [weight, reps]; a stop records the set it happened on (0-based), the load and the symptom.
+// travel: done in the travel workout (TRAVEL_DAYS in progress.js).
 export const HISTORY = {
+  backpackRow: [
+    { date: '2026-10-12', travel: true, sets: [[20, 12], [20, 11], [20, 10]] },
+    { date: '2026-10-13', travel: true, sets: [[20, 12], [20, 12], [20, 10]] },
+  ],
   lat: [
     { date: '2026-08-29', sets: [[130, 10], [130, 10], [130, 9], [130, 8]] },
     { date: '2026-09-05', sets: [[132.5, 10], [132.5, 10], [132.5, 9], [130, 9]] },

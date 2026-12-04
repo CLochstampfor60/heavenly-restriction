@@ -1200,3 +1200,25 @@ test('Interval timer: logging goes on to the next movement and starts no rest co
   await visible(page).getByText('Rest · 0:20').waitFor(); // and the rest timer is back
   assert.deepEqual(errors, []);
 });
+
+test('Travel sets are marked travel on the calendar and the card, and are never a PR', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  await openMove(page, 'Backpack Row');
+  const here = visible(page);
+  await here.getByRole('textbox', { name: /weight/i }).fill('200');
+  await here.getByRole('button', { name: 'Log round 1', exact: true }).click();
+  await here.getByText('1 of 3 rounds').waitFor();
+  assert.equal(await page.locator('.hr-set--pr, .hr-pr').count(), 0);
+  await page.goto(`${BASE}/#/exercise/backpackRow`);
+  const rows = page.locator('.session-row');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 3);
+  for (const row of await rows.all()) await row.getByText('Travel', { exact: true }).waitFor();
+  await page.goto(`${BASE}/#/progress`);
+  await page.locator('.hr-day--today[aria-label*="travel workout"]').waitFor();
+  await page.getByText('Travel workout', { exact: true }).waitFor(); // the legend
+  await page.getByRole('tab', { name: 'Lift' }).click();
+  assert.equal(await page.locator('.lift-row', { hasText: 'Backpack Row' }).count(), 0);
+  assert.deepEqual(errors, []);
+});

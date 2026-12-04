@@ -573,15 +573,20 @@ def log_set(date: Date, body: SetIn, response: Response, db: DB) -> dict:
     )
     prior = [
         SetValue(p.weight_lb, p.reps, p.seconds)
-        for p in db.scalars(select(SetLog).where(SetLog.exercise_id == ex.id))
+        for p in db.scalars(select(SetLog).where(SetLog.exercise_id == ex.id, ~SetLog.travel))
     ]
     new = SetValue(body.weight_lb, body.reps, body.seconds)
-    pr = stopped is None and is_pr(
-        new,
-        prior,
-        assisted=ex.is_assisted,
-        measure=ex.measure,
-        rep_floor=program_slot.target_min if program_slot else None,
+    # Travel sets are never PRs, and gym sets are not measured against them.
+    pr = (
+        not slot.travel
+        and stopped is None
+        and is_pr(
+            new,
+            prior,
+            assisted=ex.is_assisted,
+            measure=ex.measure,
+            rep_floor=program_slot.target_min if program_slot else None,
+        )
     )
     row = SetLog(
         client_id=body.client_id,
@@ -627,14 +632,15 @@ def undo_set(date: Date, client_id: str, db: DB) -> Response:
 
 def recompute_prs(db: Session, exercise_id: int) -> None:
     """Every set of one exercise, oldest first, re-marked PR or not by the same rule as when it
-    was logged (log_set): better than every earlier set, never in a session with a stop for it."""
+    was logged (log_set): better than every earlier set, never in a session with a stop for it.
+    Travel sets are left out on both sides."""
     ex = db.get(Exercise, exercise_id)
     if ex is None:
         return
     rows = db.execute(
         select(SetLog, WorkoutSession.date)
         .join(WorkoutSession, WorkoutSession.id == SetLog.session_id)
-        .where(SetLog.exercise_id == exercise_id)
+        .where(SetLog.exercise_id == exercise_id, ~SetLog.travel)
         .order_by(WorkoutSession.date, SetLog.logged_at, SetLog.set_index)
     ).all()
     stopped = set(
@@ -1043,31 +1049,40 @@ def card(exercise_id: int, db: DB) -> dict:
         .distinct()
     ).scalars()
     for session in rows:
-        sets = list(
+        all_sets = list(
             db.scalars(
                 select(SetLog)
                 .where(SetLog.session_id == session.id, SetLog.exercise_id == ex.id)
                 .order_by(SetLog.set_index)
             )
         )
-        stop_row = db.scalar(
-            select(StopEvent).where(
-                StopEvent.session_id == session.id, StopEvent.exercise_id == ex.id
+        stop_rows = list(
+            db.scalars(
+                select(StopEvent).where(
+                    StopEvent.session_id == session.id, StopEvent.exercise_id == ex.id
+                )
             )
         )
         note = db.scalar(
             select(Note).where(Note.session_id == session.id, Note.exercise_id == ex.id)
         )
-        sessions.append(
-            {
-                "date": session.date.isoformat(),
-                "sets": [set_dict(s) for s in sets],
-                # This exercise's time that session: first to last logged set.
-                "duration_s": span_seconds([s.logged_at for s in sets]),
-                "stop": stop_dict(stop_row) if stop_row else None,
-                "note": note.text if note else "",
-            }
-        )
+        # Done in both the gym and the travel workout of one day: two entries.
+        for travel in (False, True):
+            sets = [s for s in all_sets if s.travel == travel]
+            stop_row = next((s for s in stop_rows if s.travel == travel), None)
+            if not sets and stop_row is None:
+                continue
+            sessions.append(
+                {
+                    "date": session.date.isoformat(),
+                    "travel": travel,
+                    "sets": [set_dict(s) for s in sets],
+                    # This exercise's time that session: first to last logged set.
+                    "duration_s": span_seconds([s.logged_at for s in sets]),
+                    "stop": stop_dict(stop_row) if stop_row else None,
+                    "note": note.text if note else "",
+                }
+            )
     related = {}
     for other_id in [sw["id"] for sw in summary["swaps"]] + summary["same"]:
         other = db.get(Exercise, other_id)

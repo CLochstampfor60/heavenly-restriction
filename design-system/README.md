@@ -104,7 +104,7 @@ Progress charts follow the bundled chart method: one job per chart, color last, 
 
 - **SVG icons only, never emoji or icon fonts.** 24 × 24 grid, 2 px stroke, round caps and joins, no fills except dots. They are original simple glyphs drawn for this system, in the Icons asset group.
 - In the app, inline the SVG with `class="hr-icon"` so it inherits `currentColor` through `bundle.css`. The asset files are drawn in `text` (`#e9edea`) for previews only.
-- Icon meanings are fixed: `check` done, `partial` partly done, `bolt` personal record, `stop` stop event, `swap` swap, `later` move to the bottom, `skip` skipped, `pin` pinned note, `note` session note, `timer` rest, `play` form video, `pulse` cardio, `moon` recovery day, `scale` bodyweight, `tape` waist, `dumbbell` a lift, `calendar` / `library` / `progress` the three nav destinations, `search`, `photo`, `external` opens in Brave, `chevron-down` / `chevron-right`. `chain` is a small chain glyph for in-app use; it is not the app icon.
+- Icon meanings are fixed: `check` done, `partial` partly done, `bolt` personal record, `stop` stop event, `swap` swap, `later` move to the bottom, `skip` skipped, `pin` pinned note, `note` session note, `timer` rest, `play` form video, `pulse` cardio, `moon` recovery day, `travel` (suitcase) a travel workout, `scale` bodyweight, `tape` waist, `dumbbell` a lift, `calendar` / `library` / `progress` the three nav destinations, `search`, `photo`, `external` opens in Brave, `chevron-down` / `chevron-right`. `chain` is a small chain glyph for in-app use; it is not the app icon.
 - Decorative icons get `aria-hidden="true"`; an icon-only button gets an `aria-label`.
 
 ## App icon

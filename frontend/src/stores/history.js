@@ -1,13 +1,14 @@
 // One exercise's sessions, oldest first: past sessions plus today's, once a set is logged.
 import { dateKey } from '../db.js';
+import { isTravelId } from '../logic.js';
 import { e1rm, isPr, topSet } from '../prs.js';
 import { isDeleted } from './deleted.svelte.js';
 import { CATALOG, HISTORY } from './source.svelte.js';
 import { day, exerciseSecondsToday, setExercise } from './workout.svelte.js';
 
-function todaySession(exerciseId) {
+function todaySession(exerciseId, travel) {
   // Route ids are strings; API ids are numbers.
-  const slots = day.order.map((id) => day.slots[id]);
+  const slots = day.order.filter((id) => isTravelId(id) === travel).map((id) => day.slots[id]);
   const sets = [];
   let stop = null;
   for (const slot of slots) {
@@ -22,7 +23,7 @@ function todaySession(exerciseId) {
     }
   }
   return sets.length
-    ? { date: dateKey(), today: true, note: stop?.note ?? '', sets, stop, duration: exerciseSecondsToday(exerciseId) }
+    ? { date: dateKey(), today: true, travel, note: stop?.note ?? '', sets, stop, duration: exerciseSecondsToday(exerciseId) }
     : null;
 }
 
@@ -35,7 +36,7 @@ export function chartRule(ex) {
 }
 
 // Each session gets its top set and a PR flag. A session with a stop event is never a PR and
-// does not move the running best.
+// does not move the running best; nor does a travel session, so gym lifts stay comparable.
 // Sets are [w, r, s, id]: id is the server's client_id (demo history: a stable made-up one).
 // Sets deleted from history are left out, so PRs and charts are worked out without them; a
 // session with nothing left drops out. withToday adds today's live session (this phone's copy).
@@ -56,6 +57,7 @@ export function sessionsFor(exerciseId, history = HISTORY, catalog = CATALOG, wi
       return {
         date: s.date,
         today: false,
+        travel: !!s.travel,
         note: s.note ?? '',
         duration: s.duration ?? null, // this exercise's time that session: first to last set
         sets,
@@ -63,9 +65,9 @@ export function sessionsFor(exerciseId, history = HISTORY, catalog = CATALOG, wi
       };
     })
     .filter((s) => s.sets.length);
-  const today = withToday ? todaySession(exerciseId) : null;
+  const today = withToday ? [false, true].map((travel) => todaySession(exerciseId, travel)).filter(Boolean) : [];
   let prior = [];
-  return [...past, ...(today ? [today] : [])].map((s) => {
+  return [...past, ...today].map((s) => {
     const done = s.sets.filter((x) => !x.stopped);
     const top = topSet(done, rule);
     let e1 = 0;
@@ -74,8 +76,8 @@ export function sessionsFor(exerciseId, history = HISTORY, catalog = CATALOG, wi
       else if (rule.assisted) e1 = top.w ?? 0;
       else e1 = top.w ? e1rm(top.w, top.r ?? 0) : (top.r ?? 0);
     }
-    const pr = !s.stop && !!top && isPr(top, prior, rule);
-    if (!s.stop) prior = prior.concat(done);
+    const pr = !s.travel && !s.stop && !!top && isPr(top, prior, rule);
+    if (!s.stop && !s.travel) prior = prior.concat(done);
     return { ...s, top, e1, pr };
   });
 }

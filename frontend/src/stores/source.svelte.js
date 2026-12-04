@@ -10,7 +10,7 @@
 //   slot:      { id, exercise, alt, block, code, optional, loggable, sets, setsMin, setsText,
 //                target: { measure, min, max, perSide, text }, rest (s or null), notes,
 //              displayName, short, rotation: [{ exercise, target }] (one per round) or null }
-// HISTORY[id]: past sessions, oldest first: { date, sets: [[w, r, s]], stop?, note? }
+// HISTORY[id]: past sessions, oldest first: { date, sets: [[w, r, s]], stop?, note?, travel? }
 import { dateKey } from '../db.js';
 import * as demo from '../fixtures/demo.js';
 import { HISTORY as DEMO_HISTORY } from '../fixtures/history.js';
@@ -167,7 +167,7 @@ function historyFromCard(sessions, today) {
         stop = { set: sets.length, symptom: s.stop.symptom, note: s.stop.note ?? '' };
         sets.push([s.stop.weight_lb ?? 0, null, null]);
       }
-      return { date: s.date, sets, stop, note: s.note || stop?.note || '', duration: s.duration_s ?? null };
+      return { date: s.date, travel: !!s.travel, sets, stop, note: s.note || stop?.note || '', duration: s.duration_s ?? null };
     });
 }
 

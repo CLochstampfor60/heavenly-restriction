@@ -17,6 +17,8 @@ change how things work.
 - An optional interval timer for the travel circuit (40 s work, 20 s rest, with a longer rest between
   rounds), separate from the rest timer. It shows the movement and round, can be paused, and is right
   after the phone was locked. While it runs, logging a round opens the next movement.
+- Travel workouts are marked with a suitcase on the calendar and in an exercise's history. Their sets
+  never count as personal records and stay off the Lift tab, so gym numbers stay comparable.
 
 ### Changed
 - The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from

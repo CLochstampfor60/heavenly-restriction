@@ -65,6 +65,9 @@ export const MUSCLE_SETS = [['Back', 16], ['Legs', 14], ['Chest', 12], ['Arms', 
 const EXCEPTIONS = { '2026-10-03': 'stop', '2026-10-08': 'skip', '2026-10-15': 'partial', '2026-10-20': 'skip' };
 const BY_WEEKDAY = ['rest', 'done', 'done', 'cardio', 'done', 'done', 'done']; // Sun..Sat
 
+// Made-up days away, done with the travel routine (their sessions are in history.js).
+export const TRAVEL_DAYS = ['2026-10-12', '2026-10-13'];
+
 export function calendarStatus(key) {
   if (EXCEPTIONS[key]) return EXCEPTIONS[key];
   const [y, m, d] = key.split('-').map(Number);

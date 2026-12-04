@@ -9,13 +9,13 @@
   import { dateKey } from '../db.js';
   import { CATALOG } from '../fixtures/demo.js';
   import { HISTORY } from '../fixtures/history.js';
-  import { calendarStatus, MUSCLE_SETS, SERIES, SETS_TARGET, YEAR_END } from '../fixtures/progress.js';
+  import { calendarStatus, MUSCLE_SETS, SERIES, SETS_TARGET, TRAVEL_DAYS, YEAR_END } from '../fixtures/progress.js';
   import { longDate, sessionsFor, shortDate } from '../stores/history.js';
   import { source } from '../stores/source.svelte.js';
   import { cachedGet } from '../stores/sync.svelte.js';
   import { bodySeries, lastKnown, loadMetrics, metrics, removeMetrics, saveMetrics } from '../stores/metrics.svelte.js';
   import { formatDuration } from '../logic.js';
-  import { dayStatus, fmt, setText, todaySeconds } from '../stores/workout.svelte.js';
+  import { dayStatus, fmt, setText, todaySeconds, traveledToday } from '../stores/workout.svelte.js';
 
   // Demo mode draws everything from the made-up fixtures; real mode from /api/progress.
   const sessionsOf = (id) => sessionsFor(id);
@@ -56,6 +56,10 @@
     return real ? (realStatus[key] ?? null) : calendarStatus(key);
   };
 
+  // Days with a travel workout; today's from this phone, like its status.
+  const travelDays = $derived(new Set(real ? (api.travel_days ?? []) : TRAVEL_DAYS));
+  const traveledOn = (key) => (key === todayKey ? traveledToday() : travelDays.has(key));
+
   // Workout time per day, from timestamps (nothing entered): the server's days, and this phone's
   // copy of today, which is the freshest.
   const durations = $derived.by(() => {
@@ -71,6 +75,7 @@
       .map(({ d, key }) => ({
         key,
         label: key === todayKey ? 'Today' : `${DAY_NAMES[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}`,
+        travel: traveledOn(key),
         text: formatDuration(durations[key]),
       })),
   );
@@ -271,7 +276,7 @@
     const cells = Array.from({ length: count }, (_, k) => {
       const d = addDays(firstDay, k);
       const key = dateKey(d);
-      return { n: k + 1, key, status: statusOn(d), today: key === todayKey, pr: prDays.has(key), weekday: d.getDay() };
+      return { n: k + 1, key, status: statusOn(d), today: key === todayKey, pr: prDays.has(key), travel: traveledOn(key), weekday: d.getDay() };
     });
     return [...blanks, ...cells];
   });
@@ -383,7 +388,7 @@
       <span id="time-h" class="hr-eyebrow">Workout time · this week</span>
       <ul class="time-list">
         {#each weekTimes as t (t.key)}
-          <li class="time-row"><span>{t.label}</span><span class="hr-num">{t.text}</span></li>
+          <li class="time-row"><span>{t.label}{t.travel ? ' · Travel' : ''}</span><span class="hr-num">{t.text}</span></li>
         {/each}
       </ul>
     </section>
@@ -409,10 +414,11 @@
             class:hr-day--rest={d.status === 'rest'}
             class:hr-day--today={d.today}
             role="img"
-            aria-label="{monthName} {d.n}{d.today ? ', today' : ''}{d.status ? `, ${STATUS[d.status].word}` : ''}{durations[d.key] ? `, workout time ${formatDuration(durations[d.key])}` : ''}{d.pr ? ', personal record' : ''}"
+            aria-label="{monthName} {d.n}{d.today ? ', today' : ''}{d.status ? `, ${STATUS[d.status].word}` : ''}{d.travel ? ', travel workout' : ''}{durations[d.key] ? `, workout time ${formatDuration(durations[d.key])}` : ''}{d.pr ? ', personal record' : ''}"
           >
             <span class="hr-day__n">{d.n}</span>
             {#if d.status}<Icon name={STATUS[d.status].icon} />{/if}
+            {#if d.travel}<span class="hr-day__travel"><Icon name="travel" /></span>{/if}
             {#if d.pr}<span class="hr-day__pr"></span>{/if}
           </span>
         {:else}
@@ -425,6 +431,7 @@
         <span class="eyebrow-icon cal-legend__item cal-legend__item--{id}"><Icon name={s.icon} />{s.word[0].toUpperCase() + s.word.slice(1)}</span>
       {/each}
       <span class="eyebrow-icon"><span class="key-dot key-dot--pr"></span>Personal record</span>
+      {#if days.some((d) => d?.travel)}<span class="eyebrow-icon"><Icon name="travel" />Travel workout</span>{/if}
     </div>
   </section>
 
