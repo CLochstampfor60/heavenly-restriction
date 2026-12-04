@@ -3,6 +3,7 @@
   import Nav from '../components/Nav.svelte';
   import SaveStatus from '../components/SaveStatus.svelte';
   import Sheet from '../components/Sheet.svelte';
+  import TodayMenu from '../components/TodayMenu.svelte';
   import { CARDIO_TYPES, cardioText, cardioType, finishMessage, finishPrompt, formatDuration } from '../logic.js';
   import { setDemo } from '../mode.js';
   import { go } from '../router.svelte.js';
@@ -33,6 +34,7 @@
     rotates,
     setWord,
     slotNote,
+    switchedTitle,
     todayCardio,
     todaySeconds,
     toggleGear,
@@ -47,6 +49,7 @@
 
   const travel = $derived(traveling());
   const title = $derived(planTitle());
+  const switched = $derived(switchedTitle());
   const ids = $derived(order());
   const cardio = $derived(todayCardio());
   const canShorten = $derived(travel && day.order.some((id) => day.slots[id].plan.short));
@@ -134,9 +137,16 @@
   <header class="stack-tight">
     <div class="screen-top">
       <span class="hr-eyebrow">{date}{title.version ? ` · ${travel ? '' : 'program '}${title.version}` : ''}</span>
-      <a href="#/settings" class="hr-icon-btn screen-top__btn" aria-label="Settings"><Icon name="more" /></a>
+      <button class="hr-icon-btn screen-top__btn" aria-label="Menu" aria-haspopup="dialog" onclick={() => (ui.menu = true)}>
+        <Icon name="more" />
+      </button>
     </div>
-    <h1 class="title screen-title">Today's workout{title.name ? `: ${title.name}` : ''}</h1>
+    {#if switched}
+      <h1 class="title screen-title">{switched} · switched</h1>
+      <span class="meta">{title.name} · today only</span>
+    {:else}
+      <h1 class="title screen-title">Today's workout{title.name ? `: ${title.name}` : ''}</h1>
+    {/if}
     <span class="hr-jjk">Today's Mission</span>
     {#if total}
       <div class="day-progress">
@@ -340,6 +350,8 @@
   {/if}
 </div>
 <Nav current="today" />
+
+{#if ui.menu}<TodayMenu />{/if}
 
 {#if confirm}
   <Sheet label="Finish workout" onclose={() => (confirm = null)}>

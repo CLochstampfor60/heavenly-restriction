@@ -1288,3 +1288,75 @@ test('Add exercise hides what today already has, and excluded ones', async () =>
   await addSheet(page).getByRole('button', { name: /^Back/ }).waitFor(); // regions
   assert.deepEqual(errors, []);
 });
+
+// ---------- Switch today's workout ----------
+
+async function switchTo(page, name) {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+}
+
+test("Switch today's workout: another day's plan offline, kept after a reload, and back with nothing lost", async () => {
+  const { context, page, errors } = await phone();
+  const own = await names(page);
+  await switchTo(page, /^Wednesday/);
+  await page.getByRole('heading', { name: "Wednesday's workout · switched" }).waitFor();
+  assert.deepEqual(await names(page), ['Goblet Box Squat', 'Leg Press', 'Dumbbell Romanian Deadlift', 'Standing Calf Raise', 'Bike']);
+  await page.getByRole('button', { name: 'Mark Bike done' }).click();
+  await page.locator('.hr-exrow', { hasText: 'Leg Press' }).locator('.exrow-open').click();
+  assert.equal(await hash(page), '#/log/D2-2');
+  await visible(page).getByRole('button', { name: 'Log set 1', exact: true }).click();
+  await visible(page).getByText('1 of 3 sets').waitFor();
+  await page.waitForTimeout(300);
+  await context.setOffline(false);
+  await page.reload();
+  await visible(page).getByText('1 of 3 sets').waitFor();
+  await context.setOffline(true);
+  await page.getByRole('link', { name: 'Today', exact: true }).click();
+  await page.getByRole('heading', { name: "Wednesday's workout · switched" }).waitFor();
+  await page.getByRole('button', { name: 'Bike done, tap to undo' }).waitFor();
+  await switchTo(page, /^Friday/);
+  await page.getByRole('heading', { name: "Today's workout: Pull A" }).waitFor();
+  assert.deepEqual(await names(page), own);
+  await page.getByText('2 of 4 sets').waitFor(); // logged before switching
+  await switchTo(page, /^Wednesday/);
+  await page.getByText('1 of 3 sets').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Switching to Travel is for today only; a day picked while Travel is on wins for today', async () => {
+  const { page, errors } = await phone();
+  await switchTo(page, /^Travel/);
+  await page.getByRole('heading', { name: 'Travel workout · switched' }).waitFor();
+  const setting = () =>
+    page.evaluate(async () => {
+      const open = indexedDB.open('heavenly-restriction');
+      const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+      const get = idb.transaction('prefs').objectStore('prefs').get('account');
+      return new Promise((ok) => (get.onsuccess = () => ok(!!get.result?.value.travel)));
+    });
+  assert.equal(await setting(), false);
+  await travelSwitch(page).click(); // off
+  await page.getByRole('heading', { name: "Today's workout: Pull A" }).waitFor();
+  await travelSwitch(page).click(); // on until switched off
+  await page.getByRole('heading', { name: "Today's workout: Travel" }).waitFor();
+  await switchTo(page, /^Monday/);
+  await page.getByRole('heading', { name: "Monday's workout · switched" }).waitFor();
+  await page.waitForTimeout(200);
+  assert.equal(await setting(), true);
+  assert.equal(await travelSwitch(page).getAttribute('aria-checked'), 'false');
+  assert.deepEqual(errors, []);
+});
+
+test("Today's menu leads to Settings, and an added exercise follows a switch", async () => {
+  const { page, errors } = await phone();
+  await addFromToday(page, 'Leg Press');
+  await switchTo(page, /^Monday/);
+  assert.deepEqual((await names(page)).slice(-2), ['Leg Press', 'Bike']);
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('dialog').getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('heading', { name: 'Settings' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});

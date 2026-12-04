@@ -99,6 +99,15 @@ export function placeAdded(rows) {
   return rest.map((r) => r.id);
 }
 
+// ---------- Which workout a slot belongs to ----------
+
+// A day can hold several workouts: its own ('' ), the travel routine ('T') and any other program
+// day it was switched to ('D2' is Wednesday's). Slots and cardio items carry it in their key:
+// "1", "T-1", "D2-1", "D2-cardio1". The server uses the same keys.
+export function groupOf(id) {
+  return /^(T|D[0-6])-/.exec(String(id))?.[1] ?? '';
+}
+
 // ---------- Travel mode ----------
 
 // Slots of the travel routine have keys like "T-1", "T-W2" (the server uses the same prefix).
@@ -106,12 +115,13 @@ export function isTravelId(id) {
   return String(id).startsWith('T-');
 }
 
-// Which of the day's slots Today and the pager show: the gym day's, or the travel routine's. Short
-// on time keeps only the `short` ones, plus any already started, so nothing logged is ever hidden.
+// Which of the day's slots Today and the pager show: those of one workout (`group`), and in the gym
+// also the exercises added today, whichever program day is shown. Short on time (travel) keeps only the `short` ones, plus any already started, so nothing logged is ever hidden.
 // `rows`: [{ id, short, begun }] in order.
-export function visibleIds(rows, { travel = false, short = false } = {}) {
+export function visibleIds(rows, { group = '', short = false } = {}) {
+  const here = (id) => groupOf(id) === group || (group !== 'T' && groupOf(id) === '' && isAddedId(id));
   return rows
-    .filter((r) => isTravelId(r.id) === travel && (!travel || !short || r.short || r.begun))
+    .filter((r) => here(r.id) && (group !== 'T' || !short || r.short || r.begun))
     .map((r) => r.id);
 }
 

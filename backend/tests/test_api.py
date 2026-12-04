@@ -370,3 +370,47 @@ def test_the_library_gives_every_set_of_last_time(client) -> None:
     log(client, MON, "A-1", ex, 1, w=55, r=8)
     row = next(e for e in client.get("/api/exercises").json()["exercises"] if e["id"] == ex)
     assert [s["w"] for s in row["last_sets"]] == [50, 55] and row["last"]["w"] == 50
+
+
+# ---------------------------------------------------------------- switch today's workout
+
+
+def test_plans_lists_every_program_day(client) -> None:
+    data = client.get("/api/plans", params={"date": MON.isoformat()}).json()
+    weekdays = [d["weekday"] for d in data["days"]]
+    assert weekdays == sorted(weekdays) and 0 in weekdays and 2 in weekdays
+    wed = next(d for d in data["days"] if d["weekday"] == 2)
+    assert wed["slots"] and all(str(s["exercise_id"]) in data["exercises"] for s in wed["slots"])
+
+
+def test_a_day_switched_to_another_one_logs_under_that_day(client) -> None:
+    days = client.get("/api/plans", params={"date": MON.isoformat()}).json()["days"]
+    slot = next(s for s in next(d for d in days if d["weekday"] == 2)["slots"] if s["loggable"])
+    own = client.put(f"/api/sessions/{MON}", json={"plan": "2"}).json()
+    assert own["plan"] == "2" and not any(k.startswith("D") for k in own["order"])
+    key = f"D2-{slot['key']}"
+    log(client, MON, key, slot["exercise_id"], 0, w=50, r=10)
+    s = client.put(f"/api/sessions/{MON}", json={"gear": {}}).json()  # plan left out: unchanged
+    assert s["plan"] == "2" and s["slots"][key]["status"] == "active"
+    assert set(own["order"]) < set(s["order"])  # the day's own slots are still there
+    assert client.put(f"/api/sessions/{MON}", json={"plan": None}).json()["plan"] is None
+    assert client.put(f"/api/sessions/{MON}", json={"plan": "9"}).status_code == 422
+
+
+def test_progress_judges_a_switched_day_by_the_workout_used(client) -> None:
+    def status(on):
+        data = client.get("/api/progress", params={"date": on.isoformat()}).json()
+        return data["calendar"][on.isoformat()], data["cardio"]["week"][on.weekday()][1]
+
+    days = {
+        d["weekday"]: d
+        for d in client.get("/api/plans", params={"date": MON.isoformat()}).json()["days"]
+    }
+    need = [s for s in days[2]["slots"] if s["loggable"] and not s["optional"]]
+    first = {f"D2-{need[0]['key']}": {"status": "done"}}
+    client.put(f"/api/sessions/{MON}", json={"plan": "2", "slots": first})
+    assert status(MON)[0] == "partial"
+    done = {f"D2-{s['key']}": {"status": "done"} for s in need}
+    body = {"plan": "2", "slots": done, "cardio": {"D2-cardio1": "done"}}
+    client.put(f"/api/sessions/{MON}", json=body)
+    assert status(MON) == ("done", days[2]["cardio"][0]["minutes_min"])

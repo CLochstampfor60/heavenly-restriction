@@ -11,6 +11,7 @@ import {
   dedupeSwapGroups,
   firstUnfinished,
   fitSets,
+  groupOf,
   isAddedId,
   isLogged,
   isTravelId,
@@ -38,6 +39,7 @@ import {
   ensureExercise,
   HISTORY,
   loadLibrary,
+  loadPlans,
   loadSource,
   PROGRAM,
   source,
@@ -51,8 +53,11 @@ const ENDED = ['done', 'stopped', 'skipped'];
 
 // restToday: the pager's rest timer toggle for today only ('on' | 'off'), or null to follow
 // Settings > Workout > Rest timer.
-// order, slots: the gym day's and the travel routine's together; order() below gives the ones
-// shown. Their ids never clash, so switching Travel on or off loses nothing already logged.
+// order, slots, cardio: every workout of the day together (its own, the travel routine, and any
+// program day it was switched to); order() and todayCardio() below give the ones shown. Their ids
+// never clash (groupOf in logic.js), so switching back and forth loses nothing already logged.
+// plan: the workout chosen for today only: 'travel', a weekday '0' to '6', or null (the day's own,
+// or the travel routine while Travel is on).
 // short: Short on time, the travel routine's shorter version, for today.
 // startedAt / finishedAt: when Start workout and Finish workout were tapped (ISO), for timing.
 export const day = $state({
@@ -63,6 +68,7 @@ export const day = $state({
   gearOpen: false,
   finished: false,
   short: false,
+  plan: null,
   restToday: null,
   startedAt: null,
   finishedAt: null,
@@ -70,7 +76,7 @@ export const day = $state({
 export const rest = $state({ running: false, endsAt: 0, total: 0, now: Date.now(), buzzed: false });
 // The travel circuit's interval timer: when it started and was paused (ms), and its phases.
 export const interval = $state({ startedAt: null, pausedAt: null, phases: [], now: Date.now() });
-export const ui = $state({ swapFor: null, adding: false, banner: null });
+export const ui = $state({ swapFor: null, adding: false, menu: false, banner: null });
 
 function blankSlot(p) {
   return {
@@ -110,6 +116,19 @@ function addedSlot(id, exercise, sets) {
   return slot;
 }
 
+const blankCardio = (c) => ({ ...c, status: 'todo', log: cardioDefaults(c) });
+
+// Puts another program day's slots and cardio into today (loadPlans() has run).
+function bringDay(weekday) {
+  const from = PROGRAM.days.find((d) => d.weekday === weekday);
+  if (!from || weekday === PROGRAM.weekday) return;
+  const ids = from.slots.map((p) => p.id).filter((id) => !day.slots[id]);
+  for (const p of from.slots) day.slots[p.id] ??= blankSlot(p);
+  day.order = [...day.order, ...ids];
+  const cardio = from.cardio.filter((c) => !day.cardio.some((x) => x.id === c.id));
+  day.cardio = [...day.cardio, ...cardio.map(blankCardio)];
+}
+
 function blankDay() {
   const planned = [...PROGRAM.slots, ...(PROGRAM.travel?.slots ?? [])];
   const slots = Object.fromEntries(planned.map((p) => [p.id, blankSlot(p)]));
@@ -118,11 +137,12 @@ function blankDay() {
     order: planned.map((p) => p.id),
     slots,
     // log: what is done on it (type, minutes, incline, mph, level), prefilled from the program.
-    cardio: PROGRAM.cardio.map((c) => ({ ...c, status: 'todo', log: cardioDefaults(c) })),
+    cardio: PROGRAM.cardio.map(blankCardio),
     gear: Object.fromEntries(GEAR.map((g) => [g, false])),
     gearOpen: false,
     finished: false,
     short: false,
+    plan: null,
     restToday: null,
     startedAt: null,
     finishedAt: null,
@@ -164,6 +184,7 @@ function sessionRow() {
     gear: day.gear,
     finished: day.finished,
     short: day.short,
+    plan: day.plan,
     restToday: day.restToday,
     cardioLog: Object.fromEntries(day.cardio.map((c) => [c.id, c.log])),
     startedAt: day.startedAt,
@@ -187,23 +208,25 @@ function sessionRow() {
   });
 }
 
-// Travel slots are sent only when travel mode is on or was used today, so a gym day's session
-// stays just the gym day's.
+// Another workout's slots are sent only while it is shown or once it was used today, so a gym
+// day's session stays just the gym day's.
 function sent(id) {
-  return isAddedId(id) || !isTravelId(id) || traveling() || day.slots[id].status !== 'todo' || day.slots[id].doneAs != null;
+  return isAddedId(id) || ['', planGroup()].includes(groupOf(id)) || day.slots[id].status !== 'todo' || day.slots[id].doneAs != null;
 }
 
 // What the server keeps of the session-level state.
 function serverState() {
+  const cardio = day.cardio.filter((c) => ['', planGroup()].includes(groupOf(c.id)) || c.status !== 'todo');
   return {
     gear: { ...day.gear },
-    cardio: Object.fromEntries(day.cardio.map((c) => [c.id, c.status])),
+    cardio: Object.fromEntries(cardio.map((c) => [c.id, c.status])),
     finished: day.finished,
     rest_timer: day.restToday,
-    cardio_log: Object.fromEntries(day.cardio.map((c) => [c.id, c.log])),
+    cardio_log: Object.fromEntries(cardio.map((c) => [c.id, c.log])),
     started_at: day.startedAt,
     finished_at: day.finishedAt,
     short: day.short,
+    plan: day.plan,
     order: day.order.filter(sent),
     added: day.order.filter(isAddedId),
     slots: Object.fromEntries(
@@ -274,6 +297,7 @@ function restore(session, sets, stops) {
     gear: session.gear,
     finished: session.finished,
     short: session.short ?? false,
+    plan: session.plan ?? null,
     restToday: session.restToday ?? null,
     startedAt: session.startedAt ?? null,
     finishedAt: session.finishedAt ?? null,
@@ -367,6 +391,7 @@ function fromServer(s) {
       gear: s.gear,
       finished: s.finished,
       short: s.short ?? false,
+      plan: s.plan ?? null,
       restToday: s.rest_timer ?? null,
       cardioLog: s.cardio_log ?? {},
       startedAt: s.started_at ?? null,
@@ -377,6 +402,21 @@ function fromServer(s) {
     sets,
     stops,
   };
+}
+
+// The other program days a saved session uses, brought in before it is restored.
+async function bringDaysOf(session) {
+  const ids = [...Object.keys(session.slots), ...Object.keys(session.cardio ?? {})];
+  const weekdays = new Set(ids.map(groupOf).filter((g) => g.startsWith('D')).map((g) => Number(g[1])));
+  if (/^\d$/.test(session.plan ?? '')) weekdays.add(Number(session.plan));
+  weekdays.delete(PROGRAM.weekday);
+  if (!weekdays.size) return;
+  try {
+    await loadPlans(today);
+    weekdays.forEach(bringDay);
+  } catch (error) {
+    console.warn("Could not load the workout today was switched to; showing the day's own.", error);
+  }
 }
 
 // Call once before the first render.
@@ -392,6 +432,7 @@ export async function loadToday() {
       db.stops.where('date').equals(today).toArray(),
     ]);
     if (session && session.program === day.programKey) {
+      await bringDaysOf(session);
       restore(session, sets, stops);
     } else if (
       server &&
@@ -399,6 +440,7 @@ export async function loadToday() {
         server.stops.length ||
         server.finished ||
         server.short ||
+        server.plan ||
         server.rest_timer ||
         server.started_at ||
         server.order.some(isAddedId) ||
@@ -406,6 +448,7 @@ export async function loadToday() {
         Object.keys(server.cardio ?? {}).length)
     ) {
       const copy = fromServer(server);
+      await bringDaysOf(copy.session);
       restore(copy.session, copy.sets, copy.stops);
       await db.sets.bulkPut(copy.sets);
       await db.stops.bulkPut(copy.stops);
@@ -422,6 +465,8 @@ export async function loadToday() {
   await fillMissingExercises();
   // The full library, cached for the swap sheet's "All exercises" (so it works with no signal).
   if (!source.demo) loadLibrary(lastText).catch(() => {});
+  // And every program day, for Switch today's workout.
+  if (!source.demo && PROGRAM.version) loadPlans(today).catch(() => {});
   // From here on, every change to session-level state is written through.
   let last = JSON.stringify(serverState());
   $effect.root(() => {
@@ -451,9 +496,18 @@ export async function resetToday() {
 
 // ---------- Travel mode ----------
 
-// Travel is on (and there is a travel routine): Today and the pager show it, not the gym day.
+// The workout Today and the pager show, as in groupOf: '' (the day's own), 'T' or 'D2'.
+export function planGroup() {
+  if (/^\d$/.test(day.plan ?? '')) {
+    const group = `D${day.plan}`;
+    return day.order.some((id) => groupOf(id) === group) || day.cardio.some((c) => groupOf(c.id) === group) ? group : '';
+  }
+  return PROGRAM.travel && (prefs.travel || day.plan === 'travel') ? 'T' : '';
+}
+
+// Today and the pager show the travel routine, not the gym day.
 export function traveling() {
-  return prefs.travel && !!PROGRAM.travel;
+  return planGroup() === 'T';
 }
 
 export function hasTravel() {
@@ -462,9 +516,55 @@ export function hasTravel() {
 
 // One tap, kept until switched off. Nothing already logged today is lost either way.
 export function toggleTravel() {
-  setTravel(!prefs.travel);
+  const on = !traveling();
+  day.plan = null;
+  if (prefs.travel !== on) setTravel(on);
   skipRest();
   endInterval();
+}
+
+// ---------- Switch today's workout ----------
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// What today can be switched to: every program day, then Travel. `own` is the day's own workout,
+// listed even on a day without one, so there is always a way back.
+export async function planOptions() {
+  const days = PROGRAM.version ? await loadPlans(today) : [];
+  const list = days.map((d) => ({ plan: String(d.weekday), day: WEEKDAYS[d.weekday], name: d.name, own: d.weekday === PROGRAM.weekday }));
+  if (!list.some((o) => o.own)) {
+    list.push({ plan: String(PROGRAM.weekday), day: WEEKDAYS[PROGRAM.weekday], name: PROGRAM.name, own: true });
+    list.sort((a, b) => a.plan - b.plan);
+  }
+  if (PROGRAM.travel) list.push({ plan: 'travel', day: 'Travel', name: 'The travel routine', own: false });
+  return list;
+}
+
+// The option in force now.
+export function currentPlan() {
+  const group = planGroup();
+  if (group === 'T') return 'travel';
+  return group ? group[1] : String(PROGRAM.weekday);
+}
+
+// For today only. Anything already logged stays, and shows again when switched back.
+export function switchPlan(plan) {
+  if (plan === 'travel') day.plan = prefs.travel ? null : 'travel';
+  else if (Number(plan) === PROGRAM.weekday) day.plan = prefs.travel ? plan : null;
+  else {
+    bringDay(Number(plan));
+    day.plan = plan;
+  }
+  ui.menu = false;
+  skipRest();
+  endInterval();
+}
+
+// "Wednesday's workout" when today was switched to it, or null.
+export function switchedTitle() {
+  const group = planGroup();
+  if (group === 'T') return day.plan === 'travel' && !prefs.travel ? 'Travel workout' : null;
+  return group ? `${WEEKDAYS[group[1]]}'s workout` : null;
 }
 
 export function toggleShort() {
@@ -477,18 +577,21 @@ export function order() {
     const slot = day.slots[id];
     return { id, short: slot.plan.short || slot.plan.added, begun: slot.status !== 'todo' || slot.doneAs != null };
   });
-  const ids = visibleIds(rows, { travel: traveling(), short: day.short });
+  const ids = visibleIds(rows, { group: planGroup(), short: day.short });
   return placeAdded(ids.map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })));
 }
 
-// Cardio belongs to the gym day.
+// The shown workout's cardio; the travel routine has none.
 export function todayCardio() {
-  return traveling() ? [] : day.cardio;
+  return day.cardio.filter((c) => groupOf(c.id) === planGroup());
 }
 
 // What today is called, and the program version it comes from.
 export function planTitle() {
-  return traveling() ? PROGRAM.travel : PROGRAM;
+  const group = planGroup();
+  if (group === 'T') return PROGRAM.travel;
+  const from = group && PROGRAM.days.find((d) => d.weekday === Number(group[1]));
+  return from ? { name: from.name, version: PROGRAM.version } : PROGRAM;
 }
 
 export function circuit() {
@@ -658,15 +761,16 @@ export function requiredIds() {
 
 // How today stands for the calendar: null until something is logged, then partial, then
 // done or stop once every exercise has ended (stop wins if any exercise was stopped).
-// The gym and the travel workout are each judged by their own slots, whichever one is showing.
+// Each workout used today is judged by its own slots, whichever one is showing.
 export function dayStatus() {
   const all = Object.values(day.slots);
   if (all.some(hasStop)) return 'stop';
-  const ended = [false, true].some((travel) => {
+  const ended = [...new Set(all.map((s) => groupOf(s.id)))].some((group) => {
     const slots = all.filter(
-      (s) => isTravelId(s.id) === travel && !s.plan.added && s.plan.loggable && !s.plan.optional && (!travel || !day.short || s.plan.short),
+      (s) =>
+        groupOf(s.id) === group && !s.plan.added && s.plan.loggable && !s.plan.optional && (group !== 'T' || !day.short || s.plan.short),
     );
-    const begun = !travel || all.some((s) => isTravelId(s.id) && s.status !== 'todo');
+    const begun = group === '' || all.some((s) => groupOf(s.id) === group && s.status !== 'todo');
     return begun && slots.length > 0 && (day.finished || slots.every((s) => ENDED.includes(s.status)));
   });
   if (ended) return 'done';

@@ -7,8 +7,9 @@ Day status (calendar and week meter):
 - skip:    a past lifting day with nothing logged.
 - cardio:  a non-lifting day with cardio ticked done.
 - rest:    a past non-lifting day without cardio.
-A day is judged by the workout actually used: with the travel routine, its own required slots (the
-key movements only, when Short on time was on). Such days are also listed in `travel_days`.
+A day is judged by the workout actually used: when it was switched to another program day, that
+day's required slots; with the travel routine, the routine's (the key movements only, when Short on
+time was on). Travel days are also listed in `travel_days`.
 Travel sets count toward the week's sets per muscle, never toward lifts, charts or records.
 Days before the first session ever have no status, so a new install is not a wall of skips.
 """
@@ -21,7 +22,15 @@ from datetime import timedelta
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
-from app.api import DAY_NAMES, DB, active_version, list_metrics, travel_day
+from app.api import (
+    DAY_NAMES,
+    DB,
+    SWITCHED,
+    active_version,
+    list_metrics,
+    program_day,
+    travel_day,
+)
 from app.models import (
     Exercise,
     ProgramDay,
@@ -52,7 +61,11 @@ def required_keys(day: ProgramDay | None, short: bool = False) -> set[str]:
 
 
 def cardio_minutes(
-    day: ProgramDay | None, statuses: dict, only_done: bool, log: dict | None = None
+    day: ProgramDay | None,
+    statuses: dict,
+    only_done: bool,
+    log: dict | None = None,
+    prefix: str = "",
 ) -> int:
     """Planned minutes, or done ones: the logged minutes when the item has them, else the
     program's."""
@@ -60,7 +73,7 @@ def cardio_minutes(
         return 0
     total = 0.0
     for k, entry in enumerate(day.cardio):
-        key = f"cardio{k + 1}"
+        key = f"{prefix}cardio{k + 1}"
         if not only_done or statuses.get(key) == "done":
             logged = (log or {}).get(key, {}).get("minutes") if only_done else None
             total += logged if logged is not None else (entry.minutes_min or 0)
@@ -122,8 +135,21 @@ def progress(date: Date, db: DB) -> dict:
                 keys = required_keys(travel_day(db, s), s.short)
                 ended = s.finished or all(by_key.get(k) in ENDED for k in keys)
                 return "done" if ended else "partial"
+            # Switched to another program day: "D2-..." slots.
+            others = {int(m[1]) for m in map(SWITCHED.fullmatch, by_key) if m}
+            for wd in sorted(others):
+                prefix = f"D{wd}-"
+                keys = {prefix + k for k in required_keys(program_day(db, s, wd))}
+                touched = any(v != "todo" for k, v in by_key.items() if k.startswith(prefix))
+                if touched and keys:
+                    if s.finished or all(by_key.get(k) in ENDED for k in keys):
+                        return "done"
+                    return "partial"
             if need and used(s, travel=False):
                 return "partial"
+            # Switched to a day without lifting: its cardio is the whole workout.
+            if s.plan and s.plan.isdigit() and not required_keys(program_day(db, s, int(s.plan))):
+                need = set()
         if need:
             return "skip" if d < date else None
         if cardio_done:
@@ -168,7 +194,13 @@ def progress(date: Date, db: DB) -> dict:
         s = sessions.get(d)
         if not s:
             return 0
-        return cardio_minutes(day_of(d), s.cardio or {}, only_done=True, log=s.cardio_log)
+        done = s.cardio or {}
+        total = cardio_minutes(day_of(d), done, only_done=True, log=s.cardio_log)
+        for wd in {int(m[1]) for m in map(SWITCHED.fullmatch, done) if m}:
+            total += cardio_minutes(
+                program_day(db, s, wd), done, only_done=True, log=s.cardio_log, prefix=f"D{wd}-"
+            )
+        return total
 
     cardio_week = []
     for wd in range(7):

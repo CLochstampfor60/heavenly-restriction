@@ -317,6 +317,9 @@ class WorkoutSession(Base):
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
     # Short on time: today's travel routine is only its `short` slots.
     short: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Switched to another workout for this day: "travel", or a weekday "0" (Monday) to "6". None:
+    # the day's own (or the travel routine, when the account's Travel switch is on).
+    plan: Mapped[str | None] = mapped_column(String(10))
     # Rest timer for this session only (the pager's toggle): "on", "off", or None to follow
     # the account setting.
     rest_timer: Mapped[str | None] = mapped_column(String(8))

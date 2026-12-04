@@ -23,6 +23,8 @@ change how things work.
   Settings › Away from home. It is off by default, and works without a gym program too.
 - Add exercise: at the end of the lifting list (and as the last page before cardio), add anything from
   the library to today only. Its sets are prefilled from last time; remove it as long as nothing is logged.
+- Switch today's workout: the menu on Today lists every day of your program (and Travel). Pick one to do
+  it today only; anything already logged stays. Settings is in the same menu. Needs a database migration.
 
 ### Changed
 - The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from

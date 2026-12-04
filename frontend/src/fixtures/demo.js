@@ -132,6 +132,7 @@ export const CATALOG = Object.fromEntries(
 export const PROGRAM = {
   name: 'Pull A',
   version: 'v1',
+  weekday: 4, // Friday, whatever day the demo is opened
   slots: [
     { id: 's1', exercise: 'pull', sets: 4, reps: '6–8', rest: 120 },
     { id: 's2', exercise: 'lat', sets: 4, reps: '8–10', rest: 90 },
@@ -143,6 +144,25 @@ export const PROGRAM = {
   // Shaped like the API's cardio entries.
   cardio: [{ mode: 'Incline walk', minutes_min: 20, minutes_max: 20, settings: { incline: 8, speed_mph: 3 } }],
 };
+
+// The made-up program's days, shaped like the API's /plans.
+const lift = (key, exercise, sets, min, max) => ({
+  key, block: 'main', exercise_id: exercise, code: key, loggable: true, sets_min: sets, sets_max: sets, sets_text: String(sets),
+  measure: 'reps', target_min: min, target_max: max, per_side: false, target_text: `${min}-${max}`, rest_s: 90,
+  display_name: exercises[exercise].name,
+});
+const bike = [{ mode: 'Bike', minutes_min: 25, minutes_max: 25, settings: {} }];
+export const DAYS = [
+  {
+    weekday: 0, name: 'Push A', cardio: bike,
+    slots: [lift('1', 'dbBench', 3, 8, 10), lift('2', 'landmine', 3, 8, 10), lift('3', 'lateralRaise', 3, 12, 15), lift('4', 'pushdown', 3, 10, 12)],
+  },
+  {
+    weekday: 2, name: 'Legs', cardio: bike,
+    slots: [lift('1', 'goblet', 3, 8, 10), lift('2', 'legPress', 3, 10, 12), lift('3', 'rdl', 3, 8, 10), lift('4', 'calfRaise', 3, 12, 15)],
+  },
+  { weekday: 4, name: PROGRAM.name, cardio: [], slots: [] }, // today's own: PROGRAM above
+];
 
 // The made-up travel routine, shaped like the API's `travel`.
 const item = (key, block, exercise, dose) => ({

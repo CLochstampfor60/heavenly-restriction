@@ -15,6 +15,7 @@ import {
   pageList,
   axisDomain,
   circuitPhases,
+  groupOf,
   isAddedId,
   nextAddedId,
   placeAdded,
@@ -423,8 +424,8 @@ test('travel: the switch picks the gym or the travel slots; short keeps the key 
   assert.ok(isTravelId('T-1') && !isTravelId('1') && !isTravelId(3));
   assert.deepEqual(visibleIds(rows), ['1']);
   assert.deepEqual(visibleIds(rows, { short: true }), ['1']); // short is travel's only
-  assert.deepEqual(visibleIds(rows, { travel: true }), ['T-W1', 'T-1', 'T-4', 'T-5']);
-  assert.deepEqual(visibleIds(rows, { travel: true, short: true }), ['T-1', 'T-5']);
+  assert.deepEqual(visibleIds(rows, { group: 'T' }), ['T-W1', 'T-1', 'T-4', 'T-5']);
+  assert.deepEqual(visibleIds(rows, { group: 'T', short: true }), ['T-1', 'T-5']);
 });
 
 test('travel: the rotating slot starts over after its last round', () => {
@@ -485,4 +486,12 @@ test('the pager has its Add page last before cardio, or last when there is no ca
   const rows = [{ id: '1', block: 'main' }, { id: 'CD', block: 'cooldown' }];
   assert.deepEqual(pageList(rows, [{ id: 'cardio1' }], true).map((p) => p.id), ['1', 'add', 'cardio1', 'CD']);
   assert.deepEqual(pageList(rows.slice(0, 1), [], true).map((p) => p.id), ['1', 'add']);
+});
+
+test('switched to another day: only its slots show, with the exercises added today', () => {
+  assert.deepEqual(['1', 'A-1', 'T-1', 'T-A-1', 'D2-1', 'D2-cardio1', 'D'].map(groupOf), ['', '', 'T', 'T', 'D2', 'D2', '']);
+  const rows = ['1', 'T-1', 'D2-1', 'D4-1', 'A-1', 'T-A-2'].map((id) => ({ id }));
+  assert.deepEqual(visibleIds(rows, { group: 'D2' }), ['D2-1', 'A-1']);
+  assert.deepEqual(visibleIds(rows), ['1', 'A-1']);
+  assert.deepEqual(visibleIds(rows, { group: 'T' }), ['T-1', 'T-A-2']);
 });

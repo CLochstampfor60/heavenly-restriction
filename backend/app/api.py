@@ -48,6 +48,9 @@ GEAR = ["Bands", "Hip Halo", "Straps"]
 # Exercises added to one day have keys like "A-1", or "T-A-1" when added in travel mode. They have
 # no program slot; swapped_to_id holds the exercise.
 ADDED = re.compile(r"(T-)?A-\d{1,3}")
+# The slots (and cardio items) of another program day, when a day was switched to it: the weekday,
+# then that day's own key. "D2-1" is Wednesday's slot 1.
+SWITCHED = re.compile(r"D([0-6])-.+")
 
 
 # ---------------------------------------------------------------- helpers
@@ -96,6 +99,34 @@ def add_travel_slots(db: Session, session: WorkoutSession) -> None:
     db.flush()
 
 
+def program_day(db: Session, session: WorkoutSession, weekday: int) -> ProgramDay | None:
+    """That weekday's plan, from the program version the session uses."""
+    version = (
+        db.get(ProgramVersion, session.program_version_id)
+        if session.program_version_id
+        else active_version(db)
+    )
+    return next((d for d in version.days if d.weekday == weekday), None) if version else None
+
+
+def add_switched_slots(db: Session, session: WorkoutSession, weekday: int) -> None:
+    """Puts another program day's slots in the session, on the first write to one of them."""
+    prefix = f"D{weekday}-"
+    day = program_day(db, session, weekday)
+    if day is None or any(s.slot_key.startswith(prefix) for s in session.slots):
+        return
+    for slot in day.slots:
+        session.slots.append(
+            SessionSlot(
+                slot_key=prefix + slot.key,
+                program_slot_id=slot.id,
+                position=len(session.slots),
+                status="todo",
+            )
+        )
+    db.flush()
+
+
 def get_session(db: Session, on: Date, create: bool = True) -> WorkoutSession | None:
     session = db.scalar(select(WorkoutSession).where(WorkoutSession.date == on))
     if session is not None or not create:
@@ -124,6 +155,8 @@ def session_slot(
     arrives before the session state that names it; that needs the exercise."""
     if key.startswith(TRAVEL_PREFIX):
         add_travel_slots(db, session)
+    if m := SWITCHED.fullmatch(key):
+        add_switched_slots(db, session, int(m[1]))
     for s in session.slots:
         if s.slot_key == key:
             return s
@@ -316,6 +349,7 @@ def session_dict(db: Session, session: WorkoutSession) -> dict:
         "cardio_log": session.cardio_log or {},
         "finished": session.finished,
         "short": session.short,
+        "plan": session.plan,
         "rest_timer": session.rest_timer,  # today's override: on | off | None (the setting)
         "started_at": iso(session.started_at),
         "finished_at": iso(session.finished_at),
@@ -364,6 +398,55 @@ def slot_dicts(db: Session, day: ProgramDay) -> list[dict]:
     return [slot_dict(slot, notes_by_slot[slot.id]) for slot in day.slots]
 
 
+def day_dict(day: ProgramDay) -> dict:
+    return {
+        "key": day.key,
+        "weekday": day.weekday,
+        "day": DAY_NAMES[day.weekday],
+        "name": day.name,
+        "title": day.title,
+        "subtitle": day.subtitle,
+        "notes": day.notes,
+    }
+
+
+def cardio_dicts(db: Session, day: ProgramDay) -> list[dict]:
+    return [
+        {
+            "mode": c.mode,
+            "minutes_min": c.minutes_min,
+            "minutes_max": c.minutes_max,
+            "settings": c.settings,
+            "text": c.text,
+        }
+        for c in db.scalars(
+            select(CardioEntry)
+            .where(CardioEntry.program_day_id == day.id)
+            .order_by(CardioEntry.position)
+        )
+    ]
+
+
+def exercise_dicts(
+    db: Session, ids: set[int], versions: list[ProgramVersion], before: Date
+) -> dict[int, dict]:
+    """These exercises, then their swaps and same-muscle options (one level, no recursion)."""
+    day_names = slot_names(versions)
+    out = {}
+    queue = list(ids)
+    for ex_id in queue:
+        ex = db.get(Exercise, ex_id)
+        if ex is None:
+            continue
+        summary = exercise_summary(db, ex, versions, before, day_names)
+        out[ex.id] = summary
+        if ex_id in ids:
+            for other in [s["id"] for s in summary["swaps"]] + summary["same"]:
+                if other not in ids and other not in queue:
+                    queue.append(other)
+    return out
+
+
 def slot_exercise_ids(day: ProgramDay) -> set[int]:
     ids = set()
     for s in day.slots:
@@ -389,59 +472,19 @@ def today(date: Date, db: DB) -> dict:
     )
     travel = travel_day(db, session)
     versions = [v for v in (version, travel.version if travel else None) if v is not None]
-    day_names = slot_names(versions)
-    slots, cardio, ids = [], [], set()
-    if travel is not None:
-        ids |= slot_exercise_ids(travel)
-    if day is not None:
-        slots = slot_dicts(db, day)
-        ids |= slot_exercise_ids(day)
-        cardio = [
-            {
-                "mode": c.mode,
-                "minutes_min": c.minutes_min,
-                "minutes_max": c.minutes_max,
-                "settings": c.settings,
-                "text": c.text,
-            }
-            for c in db.scalars(
-                select(CardioEntry)
-                .where(CardioEntry.program_day_id == day.id)
-                .order_by(CardioEntry.position)
-            )
-        ]
+    ids = set()
+    for d in (day, travel):
+        if d is not None:
+            ids |= slot_exercise_ids(d)
     if session is not None:
         for s in session.slots:
             ids.update(i for i in (s.swapped_to_id, s.done_as_id) if i)
-    exercises = {}
-    queue = list(ids)
-    # Planned exercises, then their swaps and same-muscle options (one level, no recursion).
-    for ex_id in queue:
-        ex = db.get(Exercise, ex_id)
-        if ex is None:
-            continue
-        summary = exercise_summary(db, ex, versions, date, day_names)
-        exercises[ex.id] = summary
-        if ex_id in ids:
-            for other in [s["id"] for s in summary["swaps"]] + summary["same"]:
-                if other not in ids and other not in queue:
-                    queue.append(other)
     return {
         "date": date.isoformat(),
         "version": version.label if version else None,
-        "day": None
-        if day is None
-        else {
-            "key": day.key,
-            "weekday": day.weekday,
-            "day": DAY_NAMES[day.weekday],
-            "name": day.name,
-            "title": day.title,
-            "subtitle": day.subtitle,
-            "notes": day.notes,
-        },
-        "slots": slots,
-        "cardio": cardio,
+        "day": day_dict(day) if day else None,
+        "slots": slot_dicts(db, day) if day else [],
+        "cardio": cardio_dicts(db, day) if day else [],
         "travel": None
         if travel is None
         else {
@@ -451,8 +494,28 @@ def today(date: Date, db: DB) -> dict:
             "slots": slot_dicts(db, travel),
         },
         "gear_options": GEAR,
-        "exercises": exercises,
+        "exercises": exercise_dicts(db, ids, versions, date),
         "session": session_dict(db, session) if session else None,
+    }
+
+
+@router.get("/plans")
+def plans(date: Date, db: DB) -> dict:
+    """Every day of the program, for "Switch today's workout". Apart from /today, so opening the
+    app stays quick: the phone fetches it in the background and keeps it for when it is offline."""
+    session = get_session(db, date, create=False)
+    version = (
+        db.get(ProgramVersion, session.program_version_id)
+        if session and session.program_version_id
+        else active_version(db)
+    )
+    days = sorted(version.days, key=lambda d: d.weekday) if version else []
+    ids = set().union(*(slot_exercise_ids(d) for d in days))
+    return {
+        "days": [
+            {**day_dict(d), "slots": slot_dicts(db, d), "cardio": cardio_dicts(db, d)} for d in days
+        ],
+        "exercises": exercise_dicts(db, ids, [version] if version else [], date),
     }
 
 
@@ -484,6 +547,9 @@ class SessionState(BaseModel):
     # cardio1: what was done. Left out (older app copies): unchanged.
     cardio_log: dict[str, CardioLog] | None = None
     finished: bool = False
+    # Switched for today: "travel", a weekday "0" to "6", or null for the day's own workout. Left
+    # out (older app copies): unchanged.
+    plan: Literal["travel", "0", "1", "2", "3", "4", "5", "6"] | None = None
     # Short on time (travel). Left out (older app copies): unchanged.
     short: bool | None = None
     order: list[str] = Field(default_factory=list)
@@ -529,6 +595,8 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
     session.finished = body.finished
     if body.short is not None:
         session.short = body.short
+    if "plan" in body.model_fields_set:
+        session.plan = body.plan
     if "rest_timer" in body.model_fields_set:
         session.rest_timer = body.rest_timer
     for key in ("started_at", "finished_at"):
@@ -544,6 +612,8 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
         session.cardio_log = {k: v.model_dump() for k, v in body.cardio_log.items()}
     if any(key.startswith(TRAVEL_PREFIX) for key in body.slots):
         add_travel_slots(db, session)
+    for weekday in {int(m[1]) for m in map(SWITCHED.fullmatch, body.slots) if m}:
+        add_switched_slots(db, session, weekday)
     if body.added is not None:
         sync_added(db, session, body)
     by_key = {s.slot_key: s for s in session.slots}
@@ -564,9 +634,13 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
         )
         if "planned_sets" in state.model_fields_set:
             s.planned_sets = state.planned_sets
-    # The gym day's keys, and the travel routine's once it is in use. Keys the phone did not send
-    # keep their places after the ones it did.
-    known = {s.slot_key for s in session.slots if not s.travel and not ADDED.fullmatch(s.slot_key)}
+    # The day's own keys, and those of any other workout once it is in use. Keys the phone did not
+    # send keep their places after the ones it did.
+    known = {
+        s.slot_key
+        for s in session.slots
+        if not (s.travel or ADDED.fullmatch(s.slot_key) or SWITCHED.fullmatch(s.slot_key))
+    }
     if body.order and known <= set(body.order) <= set(by_key):
         rest = [s.slot_key for s in session.slots if s.slot_key not in body.order]
         for k, key in enumerate([*dict.fromkeys(body.order), *rest]):

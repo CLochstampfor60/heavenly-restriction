@@ -10,6 +10,9 @@
 //   slot:      { id, exercise, alt, block, code, optional, loggable, sets, setsMin, setsText,
 //                target: { measure, min, max, perSide, text }, rest (s or null), notes,
 //              displayName, short, rotation: [{ exercise, target }] (one per round) or null }
+//   weekday:   0 (Monday) to 6, the day the program itself belongs to
+//   days:      every program day, once loadPlans() has run: [{ weekday, name, slots, cardio }], for
+//              switching today's workout; ids start with the day ("D2-1")
 // HISTORY[id]: past sessions, oldest first: { date, sets: [[w, r, s]], stop?, note?, travel? }
 import { dateKey } from '../db.js';
 import * as demo from '../fixtures/demo.js';
@@ -19,7 +22,7 @@ import { cachedGet } from './sync.svelte.js';
 
 export const CATALOG = {};
 export const HISTORY = {};
-export const PROGRAM = { name: '', version: '', live: false, slots: [], cardio: [], notes: [], travel: null };
+export const PROGRAM = { name: '', version: '', live: false, slots: [], cardio: [], notes: [], travel: null, weekday: null, days: [] };
 export const source = $state({ demo: isDemo(), status: 'loading', cached: false, error: '' });
 
 export const BLOCKS = {
@@ -123,6 +126,7 @@ function loadDemo() {
       displayName: demo.CATALOG[p.exercise].name,
     })),
     travel: travelFromApi(demo.TRAVEL),
+    weekday: demo.PROGRAM.weekday,
   });
 }
 
@@ -153,6 +157,7 @@ export async function loadSource(date = dateKey()) {
     slots: data.slots.map(slotFromApi),
     cardio: data.cardio.map(cardioFrom),
     travel: travelFromApi(data.travel ?? null),
+    weekday: data.day?.weekday ?? (new Date(`${date}T12:00`).getDay() + 6) % 7,
   });
   source.status = data.version || data.travel ? 'ready' : 'empty';
   return data.session;
@@ -212,6 +217,24 @@ export function catalogFromLibrary(row) {
     subs: [],
     same: [],
   };
+}
+
+// Every day of the program, for "Switch today's workout". Cached, so it works with no signal.
+export async function loadPlans(date = dateKey()) {
+  if (PROGRAM.days.length) return PROGRAM.days;
+  let data = { days: demo.DAYS, exercises: {} };
+  if (!source.demo) ({ data } = await cachedGet(`/api/plans?date=${date}`));
+  for (const e of Object.values(data.exercises)) CATALOG[e.id] ??= fromApi(e);
+  PROGRAM.days = data.days.map((d) => {
+    const own = (x) => ({ ...x, id: `D${d.weekday}-${x.id}` });
+    return {
+      weekday: d.weekday,
+      name: d.name,
+      slots: d.slots.map(slotFromApi).map(own),
+      cardio: d.cardio.map(cardioFrom).map(own),
+    };
+  });
+  return PROGRAM.days;
 }
 
 // A cardio entry from the API (or the demo, shaped the same).
