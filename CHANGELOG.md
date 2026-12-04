@@ -7,6 +7,10 @@ change how things work.
 
 ## [Unreleased]
 
+### Removed
+- The unused option that let a line chart's axis go below 0. Every chart starts at 0 or above, as
+  before.
+
 ## [0.6.2] - 2026-11-23
 
 ### Changed

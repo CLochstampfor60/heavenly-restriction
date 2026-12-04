@@ -18,8 +18,7 @@
   // octagon and the line skips them. points: [{ x, value, pr?, stopped? }]
   import { axisDomain } from '../logic.js';
 
-  // floor0: the axis never goes below 0 (weights, reps, seconds); off for % change.
-  let { points, selected, onselect, goal = null, area = false, aria, format = fmt1, floor0 = true } = $props();
+  let { points, selected, onselect, goal = null, area = false, aria, format = fmt1 } = $props();
 
   const X0 = 44;
   const X1 = 296;
@@ -28,7 +27,7 @@
 
   const live = $derived(points.map((p, i) => ({ ...p, i })).filter((p) => !p.stopped));
   // The data's range plus ~10%, never below 0 (see logic.js axisDomain).
-  const scale = $derived(axisDomain(live.map((p) => p.value).concat(goal ? [goal.value] : []), { floor0 }));
+  const scale = $derived(axisDomain(live.map((p) => p.value).concat(goal ? [goal.value] : [])));
   const ticks = $derived(scale.ticks);
 
   const sx = (i) => (points.length === 1 ? (X0 + X1) / 2 : X0 + ((X1 - X0) * i) / (points.length - 1));

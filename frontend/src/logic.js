@@ -356,9 +356,9 @@ export function cardioText(log) {
 
 // ---------- Chart axis ----------
 
-// A line chart's y domain: the data's range with ~10% padding on each side, never below 0 when
-// floor0 (weights, reps, seconds); ticks on round numbers inside the domain (two to four).
-export function axisDomain(values, { floor0 = true, pad = 0.1 } = {}) {
+// A line chart's y domain: the data's range with ~10% padding on each side, never below 0
+// (weights, reps, seconds); ticks on round numbers inside the domain (two to four).
+export function axisDomain(values, { pad = 0.1 } = {}) {
   const vals = values.filter((v) => Number.isFinite(v));
   if (!vals.length) return { lo: 0, hi: 1, ticks: [0, 1] };
   let lo = Math.min(...vals);
@@ -367,7 +367,7 @@ export function axisDomain(values, { floor0 = true, pad = 0.1 } = {}) {
   const p = span ? span * pad : Math.max(Math.abs(hi) * pad, 1);
   lo -= p;
   hi += p;
-  if (floor0 && lo < 0) lo = 0;
+  if (lo < 0) lo = 0;
   let step = 0;
   let ticks = [];
   for (const parts of [3, 6]) {

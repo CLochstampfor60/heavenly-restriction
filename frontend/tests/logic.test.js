@@ -350,7 +350,6 @@ test('chart axis: data range plus ~10%, never below 0, two to four round ticks i
   assert.ok(a.ticks.every((t) => t >= a.lo && t <= a.hi));
   assert.equal(axisDomain([0, 10]).lo, 0); // padding never goes below 0
   assert.equal(axisDomain([9.5, 196.3]).lo, 0);
-  assert.ok(axisDomain([-12, 8], { floor0: false }).lo < -12); // % change may go negative
   const flat = axisDomain([100, 100]);
   assert.ok(flat.lo < 100 && flat.hi > 100);
 });
