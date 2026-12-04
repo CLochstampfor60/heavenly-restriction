@@ -10,8 +10,10 @@ import { api, enqueue } from './sync.svelte.js';
 //                set is logged)
 //   defaultRest: seconds, when the program gives no rest; 15 s steps
 //   travel:      Today shows the travel routine until this is switched off
+//   routine:     there is a travel routine to switch to (Settings > Travel routine); set by the
+//                server only
 //   interval:    the travel circuit's interval timer is shown; this phone only, never sent
-export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false, interval: false });
+export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false, routine: false, interval: false });
 export const REST_MIN = 15;
 export const REST_MAX = 600;
 
@@ -26,6 +28,7 @@ function fromServer(data) {
     restMode: data.rest_timer_mode ?? (data.rest_timer === false ? 'off' : 'set'),
     defaultRest: data.rest_default_s ?? 90,
     travel: !!data.travel,
+    routine: !!data.travel_routine,
   };
 }
 
@@ -76,6 +79,13 @@ export function setRestMode(mode) {
 export function setTravel(on) {
   prefs.travel = on;
   send();
+}
+
+// Turns the travel routine on or off. Needs the server (it adds the routine's exercises); throws
+// when it cannot be reached. The caller reloads the app, which then loads the new plan.
+export async function setTravelRoutine(enabled) {
+  Object.assign(prefs, fromServer(await api('PUT', '/api/travel-routine', { enabled })));
+  await db.prefs.put({ key: KEY, value: $state.snapshot(prefs) });
 }
 
 export function setIntervalShown(on) {

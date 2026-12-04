@@ -13,6 +13,7 @@ def test_rest_timer_defaults(client) -> None:
         "rest_default_s": 90,
         "travel": False,
         "rest_timer": True,
+        "travel_routine": False,
     }
 
 

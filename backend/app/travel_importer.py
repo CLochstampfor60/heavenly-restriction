@@ -2,6 +2,9 @@
 
     .\\.venv\\Scripts\\python -m app.importer <file.xlsx>     # recognized by its tabs
 
+The app also ships one travel routine, routines/travel.json: the rows of such a workbook. It is off
+until someone turns it on in Settings (`enable`), and is read by the same code.
+
 The "... Routine" tab has three parts: a warm-up and a cool-down (checklist items) and the main
 circuit (rounds, logged as sets). The "Setup ..." tab gives ranked alternatives for one movement
 (they become its swaps) and the movements that stay off the list (excluded, with the reason).
@@ -12,6 +15,7 @@ does not map cleanly goes to the travel part of the obstacles report, as in app/
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,6 +58,8 @@ from app.models import (
     ProgramVersion,
     Swap,
 )
+
+SHIPPED = Path(__file__).parent / "routines" / "travel.json"
 
 PARTS = [("WARM", Block.WARMUP), ("CIRCUIT", Block.MAIN), ("COOL", Block.COOLDOWN)]
 KEY_LETTER = {Block.WARMUP: "W", Block.MAIN: "", Block.COOLDOWN: "C"}
@@ -291,8 +297,22 @@ def exclusion_from(row: int, values: list[str]) -> ExclusionSpec:
     )
 
 
+def open_book(path: Path) -> openpyxl.Workbook:
+    if path.suffix != ".json":
+        return openpyxl.load_workbook(path, data_only=True)
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, rows in json.loads(path.read_text(encoding="utf-8"))["tabs"].items():
+        ws = wb.create_sheet(title)
+        width = max(len(values) for values in rows)
+        for r, values in enumerate(rows, start=1):
+            for c in range(1, width + 1):
+                ws.cell(r, c, values[c - 1] if c <= len(values) else None)
+    return wb
+
+
 def parse(path: Path) -> Travel:
-    wb = openpyxl.load_workbook(path, data_only=True)
+    wb = open_book(path)
     routine = next(ws for ws in wb.worksheets if "travel" in ws.title.lower())
     dated = re.search(r"\d{1,2}-\d{1,2}-\d{4}", path.stem)
     parsed = Travel(
@@ -595,3 +615,20 @@ def run(db: Session, path: Path, report: Path | None) -> tuple[ProgramVersion, T
     if report is not None:
         write_report(parsed, path.name, report)
     return version, parsed
+
+
+def enable(db: Session, on: bool) -> None:
+    """Settings > Travel routine. On: the newest travel version there is (an imported workbook is
+    never replaced), else the shipped one. Off: no travel routine; everything logged stays."""
+    kind = ProgramVersion.kind == ProgramKind.TRAVEL.value
+    versions = list(
+        db.scalars(select(ProgramVersion).where(kind).order_by(ProgramVersion.imported_at))
+    )
+    if not on:
+        for version in versions:
+            version.active = False
+    elif not versions:
+        write(db, parse(SHIPPED), SHIPPED.name)
+    elif not any(version.active for version in versions):
+        activate(db, versions[-1], ProgramKind.TRAVEL)
+    db.commit()

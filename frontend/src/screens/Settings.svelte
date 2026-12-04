@@ -5,11 +5,11 @@
   import Stepper from '../components/Stepper.svelte';
   import { setAccent, setTheme, settings } from '../settings.svelte.js';
   import { DEMO_ONLY, setDemo } from '../mode.js';
-  import { prefs, REST_MAX, REST_MIN, setDefaultRest, setRestMode } from '../stores/prefs.svelte.js';
+  import { prefs, REST_MAX, REST_MIN, setDefaultRest, setRestMode, setTravelRoutine } from '../stores/prefs.svelte.js';
   import { source } from '../stores/source.svelte.js';
   import { requestPersistence, storage } from '../stores/storage.svelte.js';
   import { auth, checkAuth, explain, signOut } from '../stores/auth.svelte.js';
-  import { api } from '../stores/sync.svelte.js';
+  import { api, syncNow } from '../stores/sync.svelte.js';
 
   // ---------- Security (real mode) ----------
   let secBusy = $state(false);
@@ -79,6 +79,21 @@
     if (restMode() === 'off') skipRest(); // off means no countdown anywhere, now included
   }
 
+  let routineBusy = $state(false);
+  let routineError = $state('');
+  async function toggleRoutine() {
+    routineBusy = true;
+    routineError = '';
+    try {
+      await syncNow(); // sets still waiting belong to the plan they were logged with
+      await setTravelRoutine(!prefs.routine);
+      location.reload(); // loads the plan with the routine, or without it
+    } catch (e) {
+      routineError = explain(e);
+      routineBusy = false;
+    }
+  }
+
   // Two taps, so a stray touch can't wipe the session.
   let confirmReset = $state(false);
 </script>
@@ -119,6 +134,32 @@
       button on each exercise page turns the timer on or off for today only. Saved to your account, so every
       device matches.
     </span>
+  </section>
+
+  <section class="stack" aria-labelledby="routine-label">
+    <span id="routine-label" class="hr-eyebrow">Away from home</span>
+    <button
+      class="hr-toggle"
+      role="switch"
+      aria-checked={source.demo || prefs.routine}
+      disabled={source.demo || routineBusy}
+      onclick={toggleRoutine}
+    >
+      <span class="option-text">
+        <span>Travel routine</span>
+        <span class="meta">
+          {#if source.demo}Always on in demo data.
+          {:else if prefs.routine}On. Switch to it with Travel, at the top of Today.
+          {:else}A 30-minute, full-body workout for a hotel room: a towel, a door and the floor.{/if}
+        </span>
+      </span>
+      <span class="hr-toggle__switch"></span>
+    </button>
+    <span class="meta">
+      Written by the app's author around their own injuries, with the notes left in. It is an example, not
+      medical advice: skip or swap what does not suit you.
+    </span>
+    {#if routineError}<span class="body" role="alert">{routineError}</span>{/if}
   </section>
 
   <section class="stack" aria-labelledby="theme-label">

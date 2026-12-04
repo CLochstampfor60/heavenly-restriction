@@ -77,3 +77,22 @@ def test_history_finds_removed_string_and_messages(tmp_path: Path) -> None:
     result = run(repo, "--history")
     assert result.returncode == 1
     assert ":notes.md:1" in result.stdout and ":message:1" in result.stdout
+
+
+def test_one_file_can_be_allowed_some_entries_and_only_those(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "internal_docs" / "private-strings.txt").write_text(
+        "#: allowed in shipped/a.json\nsore zebra\n\nzebra-quartz-7731\n", encoding="utf-8"
+    )
+    (repo / "shipped").mkdir()
+    (repo / "shipped" / "a.json").write_text("a Sore Zebra\n", encoding="utf-8")
+    git(repo, "add", "shipped/a.json")
+    assert run(repo).returncode == 0
+    assert run(repo, "--all").returncode == 0
+    (repo / "shipped" / "a.json").write_text("zebra-quartz-7731\n", encoding="utf-8")
+    git(repo, "add", "shipped/a.json")
+    assert run(repo).returncode == 1  # below the blank line: private everywhere
+    (repo / "shipped" / "a.json").write_text("fine\n", encoding="utf-8")
+    (repo / "b.json").write_text("sore zebra\n", encoding="utf-8")
+    git(repo, "add", "shipped/a.json", "b.json")
+    assert run(repo).returncode == 1  # any other file

@@ -54,7 +54,7 @@ $env:PYTHONPATH = "backend"
 .\.venv\Scripts\python -m app.importer
 ```
 
-To add a travel routine beside the gym program, import its workbook by path (also kept outside the repo):
+The app ships with one optional travel routine (a 30-minute hotel-room workout), off until you turn it on in Settings › Away from home. It is the author's own, with their injury notes left in: an example, not medical advice. To use yours instead, import its workbook by path (kept outside the repo):
 
 ```powershell
 .\.venv\Scripts\python -m app.importer "C:\path\outside\the\repo\Travel_Routine.xlsx"

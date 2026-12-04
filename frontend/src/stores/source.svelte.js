@@ -153,7 +153,7 @@ export async function loadSource(date = dateKey()) {
     cardio: data.cardio.map(cardioFrom),
     travel: travelFromApi(data.travel ?? null),
   });
-  source.status = data.version ? 'ready' : 'empty';
+  source.status = data.version || data.travel ? 'ready' : 'empty';
   return data.session;
 }
 

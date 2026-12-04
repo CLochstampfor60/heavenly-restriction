@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import travel_importer
 from app.db import get_db
 from app.models import (
     TRAVEL_PREFIX,
@@ -842,6 +843,8 @@ def settings_dict(db: Session) -> dict:
             out[row.key] = row.value.get("v", SETTINGS[row.key])
     # Older app copies (still cached on a phone until it updates) read an on/off flag.
     out["rest_timer"] = out["rest_timer_mode"] != "off"
+    # Whether there is a travel routine to switch to (see put_travel_routine).
+    out["travel_routine"] = active_version(db, ProgramKind.TRAVEL) is not None
     return out
 
 
@@ -878,6 +881,20 @@ def put_settings(body: SettingsIn, db: DB) -> dict:
         if value is not None:
             save_setting(db, key, value)
     db.commit()
+    return settings_dict(db)
+
+
+class TravelRoutineIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/travel-routine")
+def put_travel_routine(body: TravelRoutineIn, db: DB) -> dict:
+    """Turns the travel routine on (the shipped one, unless one was imported) or off."""
+    travel_importer.enable(db, body.enabled)
+    if not body.enabled:
+        save_setting(db, "travel", False)
+        db.commit()
     return settings_dict(db)
 
 

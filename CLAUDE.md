@@ -39,6 +39,7 @@ Warmup Routine module, injury guardrails as enforced rules (they are pinned note
 
 ## Security rules (public repo)
 - NEVER commit: .env, secrets, keys, the database, data/, media/, real program or logs (they contain injury history), internal IPs, VLANs, machine names, tailnet name.
+- One exception, the owner's decision (2026-12-04): the travel routine in `backend/app/routines/travel.json` ships with the app, its health and injury notes included. It covers that one file's content only; don't quote it elsewhere (docs, tests, changelog, commit messages). The main program, its notes, caps and logs stay private as before.
 - Use placeholders in code and docs: app.example.ts.net, 192.168.x.x.
 - New config values go in .env.example with a placeholder, never a real value.
 - Strip EXIF from uploaded photos and videos.

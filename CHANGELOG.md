@@ -19,6 +19,8 @@ change how things work.
   after the phone was locked. While it runs, logging a round opens the next movement.
 - Travel workouts are marked with a suitcase on the calendar and in an exercise's history. Their sets
   never count as personal records and stay off the Lift tab, so gym numbers stay comparable.
+- A travel routine ships with the app: a 30-minute, full-body hotel-room workout anyone can turn on in
+  Settings › Away from home. It is off by default, and works without a gym program too.
 
 ### Changed
 - The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from

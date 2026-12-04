@@ -4,6 +4,10 @@ The strings live in internal_docs/private-strings.txt, which is gitignored and n
 one per line, matched case-insensitively as substrings, # starts a comment. Without the file
 (a fresh clone, CI) the check is skipped with a note.
 
+A line "#: allowed in <path>" lets that one file contain the entries below it, down to the next
+blank line. It exists for the travel routine the repo ships on purpose (see CLAUDE.md); entries
+without it (machine names, file locations, ...) are blocked there too.
+
     python scripts/check_private_strings.py          # staged added lines (the pre-commit hook)
     python scripts/check_private_strings.py --all    # every tracked file, for an audit
     python scripts/check_private_strings.py --history  # every commit message and every line
@@ -19,14 +23,21 @@ import sys
 from pathlib import Path
 
 DEFAULT_LIST = Path("internal_docs/private-strings.txt")
+ALLOWED = "#: allowed in "
 
 
-def load(path: Path) -> list[str]:
-    out = []
+def load(path: Path) -> list[tuple[str, str | None]]:
+    """(string, the one file allowed to contain it) for every entry."""
+    out: list[tuple[str, str | None]] = []
+    allowed = None
     for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
-        if line and not line.startswith("#"):
-            out.append(line.lower())
+        if not line:
+            allowed = None
+        elif line.startswith(ALLOWED):
+            allowed = line.removeprefix(ALLOWED).strip()
+        elif not line.startswith("#"):
+            out.append((line.lower(), allowed))
     return out
 
 
@@ -116,7 +127,11 @@ def main(argv: list[str]) -> int:
     else:
         lines = staged_lines()
     hits = [
-        (path, n, needle) for path, n, text in lines for needle in needles if needle in text.lower()
+        (path, n, needle)
+        for path, n, text in lines
+        for needle, allowed in needles
+        # In --history a path reads "<commit>:<path>".
+        if needle in text.lower() and (allowed is None or path.split(":")[-1] != allowed)
     ]
     for path, n, needle in hits:
         print(f"{path}:{n}: contains a private string ({mask(needle)})")
