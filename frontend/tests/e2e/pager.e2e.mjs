@@ -960,3 +960,120 @@ test('Settings > About shows the version and the build commit', async () => {
   await context.close();
   assert.deepEqual(errors, []);
 });
+
+// ---------- Travel mode ----------
+
+const travelSwitch = (page) => page.getByRole('switch', { name: /^Travel/ });
+const names = (page) => page.locator('.hr-exrow__name').allInnerTexts();
+
+async function openMove(page, name) {
+  await page.getByRole('link', { name: new RegExp(`^${name}`) }).click();
+  await visible(page).getByRole('heading', { name }).waitFor();
+}
+
+test('Travel: one tap swaps the workout offline, stays on after a reload, and one tap brings the gym day back', async () => {
+  const { context, page, errors } = await phone();
+  const gym = await names(page);
+  await travelSwitch(page).click();
+  assert.equal(await travelSwitch(page).getAttribute('aria-checked'), 'true');
+  assert.deepEqual((await names(page)).slice(0, 5), ['Hip Circles', 'Arm Swings', 'Ankle Rocks', 'Backpack Row', 'Bench Push-up']);
+  assert.equal((await names(page)).length, 11); // no gym exercises, no cardio
+  await page.getByRole('heading', { name: "Today's workout: Travel" }).waitFor();
+  await page.waitForTimeout(300); // IndexedDB
+  await context.setOffline(false); // the preview server serves the page itself
+  await page.reload();
+  await travelSwitch(page).waitFor();
+  await context.setOffline(true);
+  assert.equal(await travelSwitch(page).getAttribute('aria-checked'), 'true');
+  await travelSwitch(page).click();
+  assert.deepEqual(await names(page), gym);
+  await page.getByText('2 of 4 sets').waitFor(); // the gym day's own sets were never touched
+  assert.deepEqual(errors, []);
+});
+
+test('Travel: rounds log as sets, the core slot changes exercise every round, and it survives a reload', async () => {
+  const { context, page, errors } = await phone();
+  await travelSwitch(page).click();
+  await openMove(page, 'Dead Bug');
+  const here = visible(page);
+  assert.deepEqual(await here.locator('.round-name').allInnerTexts(), ['Dead Bug', 'Forearm Plank', 'Side Plank']);
+  await here.getByRole('button', { name: 'Log round 1', exact: true }).click(); // one tap: 0 lb, 8 reps
+  await here.getByRole('heading', { name: 'Forearm Plank' }).waitFor();
+  await here.getByRole('button', { name: 'Log round 2', exact: true }).click();
+  await here.getByRole('heading', { name: 'Side Plank' }).waitFor();
+  await here.getByRole('button', { name: 'Log round 3', exact: true }).click();
+  await here.getByText('3 of 3 rounds').waitFor();
+  const rows = () =>
+    page.evaluate(async () => {
+      const open = indexedDB.open('heavenly-restriction');
+      const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+      const all = idb.transaction('sets').objectStore('sets').getAll();
+      return new Promise((ok) => (all.onsuccess = () => ok(all.result.filter((s) => s.slotId === 'T-6').map((s) => [s.exerciseId, s.w, s.r, s.s]))));
+    });
+  const expected = [['deadBug', 0, 8, null], ['forearmPlank', 0, null, 30], ['sidePlank', 0, null, 20]];
+  assert.deepEqual(await rows(), expected);
+  await context.setOffline(false);
+  await page.reload();
+  await visible(page).getByText('3 of 3 rounds').waitFor();
+  assert.deepEqual((await visible(page).locator('.hr-set__v').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), ['0lb', '8reps / side', '0lb', '30s', '0lb', '20s / side']);
+  assert.deepEqual(await rows(), expected);
+  assert.deepEqual(errors, []);
+});
+
+test('Travel: Next goes round the circuit, and Continue picks up at the movement whose turn it is', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  await page.getByRole('switch', { name: /^Short on time/ }).click();
+  await openMove(page, 'Backpack Row');
+  const order = ['Bench Push-up, round 1', 'Tempo Squat, round 1', 'Dead Bug, round 1', 'Backpack Row, round 2'];
+  for (const next of order) {
+    await visible(page).getByRole('button', { name: /^Log round/ }).last().click();
+    await visible(page).getByRole('button', { name: `Next: ${next}` }).click();
+  }
+  assert.equal(await hash(page), '#/log/T-1');
+  await visible(page).getByText('1 of 3 rounds').waitFor();
+  await visible(page).getByRole('button', { name: /^Log round/ }).last().click();
+  await page.getByRole('link', { name: 'Today', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue: Bench Push-up' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Short on time keeps movements 1, 2, 3 and 6 only, and never hides one already started', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  const short = page.getByRole('switch', { name: /^Short on time/ });
+  await short.click();
+  assert.deepEqual(await names(page), ['Backpack Row', 'Bench Push-up', 'Tempo Squat', 'Dead Bug']);
+  await page.getByText('0 of 4 done').waitFor();
+  await short.click();
+  await openMove(page, 'Reverse Snow Angel');
+  await visible(page).getByRole('button', { name: 'Log round 1', exact: true }).click();
+  await page.getByRole('link', { name: 'Today', exact: true }).click();
+  await short.click();
+  assert.deepEqual(await names(page), ['Backpack Row', 'Bench Push-up', 'Tempo Squat', 'Reverse Snow Angel', 'Dead Bug']);
+  assert.deepEqual(errors, []);
+});
+
+test('Travel: the row swaps to its ranked alternative and logs under it', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  await page.getByRole('button', { name: 'Swap Backpack Row' }).click();
+  await page.getByText('Your substitutions').waitFor();
+  await page.getByRole('button', { name: /^Band Row/ }).click();
+  await page.getByText('Swapped from Backpack Row').waitFor();
+  await openMove(page, 'Band Row');
+  assert.deepEqual(errors, []);
+});
+
+test('Travel screens fit 360 px with no sideways scroll, in both themes', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= 360 && [...document.querySelectorAll('.app button, .app a')].every((b) => b.closest('[inert]') || b.getBoundingClientRect().right <= 361));
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    assert.ok(await fits(), `Today, ${colorScheme}`);
+  }
+  await openMove(page, 'Dead Bug');
+  assert.ok(await fits(), 'the rotating page');
+  assert.deepEqual(errors, []);
+});

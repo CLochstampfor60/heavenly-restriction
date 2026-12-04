@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import (
+    TRAVEL_PREFIX,
     AccountSetting,
     BodyMetric,
     CardioEntry,
@@ -63,6 +64,33 @@ def day_for(db: Session, version: ProgramVersion | None, on: Date) -> ProgramDay
     )
 
 
+def travel_day(db: Session, session: WorkoutSession | None) -> ProgramDay | None:
+    """The travel routine: the one this session already uses, else the active version's."""
+    for s in session.slots if session else []:
+        if s.travel and s.program_slot_id:
+            return db.get(ProgramSlot, s.program_slot_id).day
+    version = active_version(db, ProgramKind.TRAVEL)
+    return version.days[0] if version and version.days else None
+
+
+def add_travel_slots(db: Session, session: WorkoutSession) -> None:
+    """Puts the travel routine's slots in the session, after the gym day's. Done on the first
+    write to one of them, so a session only has them when travel mode was used that day."""
+    day = travel_day(db, session)
+    if day is None or any(s.travel for s in session.slots):
+        return
+    for slot in day.slots:
+        session.slots.append(
+            SessionSlot(
+                slot_key=slot.key,
+                program_slot_id=slot.id,
+                position=len(session.slots),
+                status="todo",
+            )
+        )
+    db.flush()
+
+
 def get_session(db: Session, on: Date, create: bool = True) -> WorkoutSession | None:
     session = db.scalar(select(WorkoutSession).where(WorkoutSession.date == on))
     if session is not None or not create:
@@ -84,7 +112,9 @@ def get_session(db: Session, on: Date, create: bool = True) -> WorkoutSession | 
     return session
 
 
-def session_slot(session: WorkoutSession, key: str) -> SessionSlot:
+def session_slot(db: Session, session: WorkoutSession, key: str) -> SessionSlot:
+    if key.startswith(TRAVEL_PREFIX):
+        add_travel_slots(db, session)
     for s in session.slots:
         if s.slot_key == key:
             return s
@@ -136,12 +166,14 @@ def note_dict(n: Note, day_names: dict[int, str] | None = None) -> dict:
     }
 
 
-def last_sets(db: Session, exercise_id: int, before: Date) -> list[dict]:
-    """The most recent earlier session's sets for this exercise, by set number."""
+def last_sets(db: Session, exercise_id: int, before: Date, travel: bool = False) -> list[dict]:
+    """The most recent earlier session's sets for this exercise, by set number. Gym and travel
+    sets each have their own last time."""
+    same_kind = SetLog.travel if travel else ~SetLog.travel
     row = db.execute(
         select(WorkoutSession.id)
         .join(SetLog, SetLog.session_id == WorkoutSession.id)
-        .where(SetLog.exercise_id == exercise_id, WorkoutSession.date < before)
+        .where(SetLog.exercise_id == exercise_id, WorkoutSession.date < before, same_kind)
         .order_by(WorkoutSession.date.desc())
         .limit(1)
     ).first()
@@ -149,45 +181,50 @@ def last_sets(db: Session, exercise_id: int, before: Date) -> list[dict]:
         return []
     sets = db.scalars(
         select(SetLog)
-        .where(SetLog.session_id == row[0], SetLog.exercise_id == exercise_id)
+        .where(SetLog.session_id == row[0], SetLog.exercise_id == exercise_id, same_kind)
         .order_by(SetLog.set_index, SetLog.logged_at)
     )
     return [{"w": s.weight_lb, "r": s.reps, "s": s.seconds} for s in sets]
 
 
-def slot_names(db: Session, version: ProgramVersion | None) -> dict[int, str]:
-    """program_slot id -> 'Mon' etc., for labeling program cues by day."""
-    if version is None:
-        return {}
-    rows = db.execute(
-        select(ProgramSlot.id, ProgramDay.weekday)
-        .join(ProgramDay)
-        .where(ProgramDay.program_version_id == version.id)
-    )
-    return {slot_id: DAY_NAMES[weekday] for slot_id, weekday in rows}
+def active_versions(db: Session) -> list[ProgramVersion]:
+    """The gym program and the travel routine in use, those that exist."""
+    return [v for v in (active_version(db, kind) for kind in ProgramKind) if v is not None]
 
 
-def exercise_summary(db: Session, ex: Exercise, version, on: Date, day_names) -> dict:
+def day_label(day: ProgramDay) -> str:
+    return "Travel" if day.version.kind == ProgramKind.TRAVEL.value else DAY_NAMES[day.weekday]
+
+
+def slot_names(versions: list[ProgramVersion]) -> dict[int, str]:
+    """program_slot id -> 'Mon', 'Travel' etc., for labeling program cues by day."""
+    return {s.id: day_label(d) for v in versions for d in v.days for s in d.slots}
+
+
+def exercise_summary(
+    db: Session, ex: Exercise, versions: list[ProgramVersion], on: Date, day_names
+) -> dict:
+    version_ids = [v.id for v in versions]
     notes = db.scalars(
         select(Note).where(Note.exercise_id == ex.id, Note.kind != NoteKind.SESSION.value)
     ).all()
     # Pinned: your own notes, then program caps and cues (one copy of each text).
     seen, pinned = set(), []
     for n in sorted(notes, key=lambda n: (n.program_version_id is not None, n.kind != "cap")):
-        if n.program_version_id not in (None, getattr(version, "id", None)):
+        if n.program_version_id not in (None, *version_ids):
             continue
         if n.text in seen:
             continue
         seen.add(n.text)
         pinned.append(note_dict(n, day_names))
-    swaps = []
-    if version is not None:
+    swaps = [
+        {"id": sw.substitute_id, "rank": sw.rank, "note": sw.note}
         for sw in db.scalars(
             select(Swap)
-            .where(Swap.program_version_id == version.id, Swap.exercise_id == ex.id)
+            .where(Swap.program_version_id.in_(version_ids), Swap.exercise_id == ex.id)
             .order_by(Swap.rank)
-        ):
-            swaps.append({"id": sw.substitute_id, "rank": sw.rank, "note": sw.note})
+        )
+    ]
     same = []
     if ex.muscle:
         same = [
@@ -219,6 +256,7 @@ def exercise_summary(db: Session, ex: Exercise, version, on: Date, day_names) ->
         "swaps": swaps,
         "same": same,
         "last": last_sets(db, ex.id, on),
+        "last_travel": last_sets(db, ex.id, on, travel=True),
     }
 
 
@@ -243,6 +281,8 @@ def slot_dict(slot: ProgramSlot, notes: list[Note]) -> dict:
         "optional": slot.optional,
         "loggable": slot.loggable,
         "rest_s": slot.rest_s,  # the program's rest, when it gives one
+        "rotation": slot.rotation,  # travel: a different exercise each round
+        "short": slot.short,  # travel: kept when short on time
         "notes": [{"kind": n.kind, "text": n.text, "cap_lb": n.cap_lb} for n in notes],
     }
 
@@ -259,6 +299,7 @@ def session_dict(db: Session, session: WorkoutSession) -> dict:
         "cardio": session.cardio or {},
         "cardio_log": session.cardio_log or {},
         "finished": session.finished,
+        "short": session.short,
         "rest_timer": session.rest_timer,  # today's override: on | off | None (the setting)
         "started_at": iso(session.started_at),
         "finished_at": iso(session.finished_at),
@@ -300,9 +341,25 @@ def program(db: DB) -> dict:
     }
 
 
+def slot_dicts(db: Session, day: ProgramDay) -> list[dict]:
+    notes_by_slot = defaultdict(list)
+    for n in db.scalars(select(Note).where(Note.program_slot_id.in_([s.id for s in day.slots]))):
+        notes_by_slot[n.program_slot_id].append(n)
+    return [slot_dict(slot, notes_by_slot[slot.id]) for slot in day.slots]
+
+
+def slot_exercise_ids(day: ProgramDay) -> set[int]:
+    ids = set()
+    for s in day.slots:
+        ids.update(i for i in (s.exercise_id, s.alt_exercise_id) if i)
+        ids.update(r["exercise_id"] for r in s.rotation or [])
+    return ids
+
+
 @router.get("/today")
 def today(date: Date, db: DB) -> dict:
-    """Today's plan from the program plus whatever has been logged today."""
+    """Today's plan from the program plus whatever has been logged today. The travel routine
+    always comes along, so the phone can switch to it with no signal."""
     session = get_session(db, date, create=False)
     version = (
         db.get(ProgramVersion, session.program_version_id)
@@ -314,17 +371,15 @@ def today(date: Date, db: DB) -> dict:
         if session and session.program_day_id
         else day_for(db, version, date)
     )
-    day_names = slot_names(db, version)
+    travel = travel_day(db, session)
+    versions = [v for v in (version, travel.version if travel else None) if v is not None]
+    day_names = slot_names(versions)
     slots, cardio, ids = [], [], set()
+    if travel is not None:
+        ids |= slot_exercise_ids(travel)
     if day is not None:
-        notes_by_slot = defaultdict(list)
-        for n in db.scalars(
-            select(Note).where(Note.program_slot_id.in_([s.id for s in day.slots]))
-        ):
-            notes_by_slot[n.program_slot_id].append(n)
-        for slot in day.slots:
-            slots.append(slot_dict(slot, notes_by_slot[slot.id]))
-            ids.update(i for i in (slot.exercise_id, slot.alt_exercise_id) if i)
+        slots = slot_dicts(db, day)
+        ids |= slot_exercise_ids(day)
         cardio = [
             {
                 "mode": c.mode,
@@ -349,7 +404,7 @@ def today(date: Date, db: DB) -> dict:
         ex = db.get(Exercise, ex_id)
         if ex is None:
             continue
-        summary = exercise_summary(db, ex, version, date, day_names)
+        summary = exercise_summary(db, ex, versions, date, day_names)
         exercises[ex.id] = summary
         if ex_id in ids:
             for other in [s["id"] for s in summary["swaps"]] + summary["same"]:
@@ -371,6 +426,14 @@ def today(date: Date, db: DB) -> dict:
         },
         "slots": slots,
         "cardio": cardio,
+        "travel": None
+        if travel is None
+        else {
+            "version": travel.version.label,
+            "name": travel.name,
+            "circuit": travel.circuit,
+            "slots": slot_dicts(db, travel),
+        },
         "gear_options": GEAR,
         "exercises": exercises,
         "session": session_dict(db, session) if session else None,
@@ -405,6 +468,8 @@ class SessionState(BaseModel):
     # cardio1: what was done. Left out (older app copies): unchanged.
     cardio_log: dict[str, CardioLog] | None = None
     finished: bool = False
+    # Short on time (travel). Left out (older app copies): unchanged.
+    short: bool | None = None
     order: list[str] = Field(default_factory=list)
     slots: dict[str, SlotState] = Field(default_factory=dict)
     # Today's rest timer, overriding the setting for this session only. Left out (older app
@@ -421,6 +486,8 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
     session = get_session(db, date)
     session.gear = {g: bool(body.gear.get(g, session.gear.get(g, False))) for g in GEAR}
     session.finished = body.finished
+    if body.short is not None:
+        session.short = body.short
     if "rest_timer" in body.model_fields_set:
         session.rest_timer = body.rest_timer
     for key in ("started_at", "finished_at"):
@@ -434,6 +501,8 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
         session.cardio = dict(body.cardio)
     if "cardio_log" in body.model_fields_set and body.cardio_log is not None:
         session.cardio_log = {k: v.model_dump() for k, v in body.cardio_log.items()}
+    if any(key.startswith(TRAVEL_PREFIX) for key in body.slots):
+        add_travel_slots(db, session)
     by_key = {s.slot_key: s for s in session.slots}
     for key, state in body.slots.items():
         if key not in by_key:
@@ -452,8 +521,12 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
         )
         if "planned_sets" in state.model_fields_set:
             s.planned_sets = state.planned_sets
-    if body.order and set(body.order) == set(by_key):
-        for k, key in enumerate(body.order):
+    # The gym day's keys, and the travel routine's once it is in use. Keys the phone did not send
+    # keep their places after the ones it did.
+    known = {s.slot_key for s in session.slots if not s.travel}
+    if body.order and known <= set(body.order) <= set(by_key):
+        rest = [s.slot_key for s in session.slots if s.slot_key not in body.order]
+        for k, key in enumerate([*dict.fromkeys(body.order), *rest]):
             by_key[key].position = k
     db.commit()
     db.refresh(session)
@@ -481,7 +554,7 @@ def log_set(date: Date, body: SetIn, response: Response, db: DB) -> dict:
         response.status_code = 200
         return set_dict(existing)
     session = get_session(db, date)
-    slot = session_slot(session, body.slot_key)
+    slot = session_slot(db, session, body.slot_key)
     ex = exercise_or_404(db, body.exercise_id)
     clash = db.scalar(
         select(SetLog).where(
@@ -538,7 +611,7 @@ def undo_set(date: Date, client_id: str, db: DB) -> Response:
     session = get_session(db, date, create=False)
     row = db.scalar(select(SetLog).where(SetLog.client_id == client_id))
     if session is not None and row is not None and row.session_id == session.id:
-        slot = session_slot(session, row.slot_key)
+        slot = session_slot(db, session, row.slot_key)
         db.delete(row)
         db.flush()
         left = db.scalar(
@@ -618,7 +691,7 @@ def stop(date: Date, body: StopIn, response: Response, db: DB) -> dict:
     """Records a stop. One per slot and day: stopping again after the exercise was reopened
     replaces the earlier stop (a retry of the same stop changes nothing)."""
     session = get_session(db, date)
-    slot = session_slot(session, body.slot_key)
+    slot = session_slot(db, session, body.slot_key)
     exercise_or_404(db, body.exercise_id)
     existing = db.scalar(
         select(StopEvent).where(
@@ -647,7 +720,7 @@ def undo_stop(date: Date, client_id: str, db: DB) -> Response:
     session = get_session(db, date, create=False)
     row = db.scalar(select(StopEvent).where(StopEvent.client_id == client_id))
     if session is not None and row is not None and row.session_id == session.id:
-        slot = session_slot(session, row.slot_key)
+        slot = session_slot(db, session, row.slot_key)
         db.delete(row)
         db.flush()
         if slot.status == "stopped":
@@ -670,7 +743,7 @@ class SwapIn(BaseModel):
 @router.post("/sessions/{date}/slots/{slot_key}/swap")
 def swap(date: Date, slot_key: str, body: SwapIn, db: DB) -> dict:
     session = get_session(db, date)
-    slot = session_slot(session, slot_key)
+    slot = session_slot(db, session, slot_key)
     if body.exercise_id is not None:
         exercise_or_404(db, body.exercise_id)
     planned = db.get(ProgramSlot, slot.program_slot_id) if slot.program_slot_id else None
@@ -685,7 +758,7 @@ def swap(date: Date, slot_key: str, body: SwapIn, db: DB) -> dict:
 def later(date: Date, slot_key: str, db: DB) -> dict:
     """Moves the slot to the bottom of today's order."""
     session = get_session(db, date)
-    slot = session_slot(session, slot_key)
+    slot = session_slot(db, session, slot_key)
     others = [s for s in session.slots if s is not slot]
     for k, s in enumerate(others):
         s.position = k
@@ -751,7 +824,8 @@ def delete_note(note_id: int, db: DB) -> Response:
 #   rest_timer_mode: off | set (after every set) | exercise (once the exercise's last planned
 #                    set is logged)
 #   rest_default_s:  rest length when the program gives none; 15 s steps
-SETTINGS = {"rest_timer_mode": "set", "rest_default_s": 90}
+#   travel:          Today shows the travel routine until this is switched off
+SETTINGS = {"rest_timer_mode": "set", "rest_default_s": 90, "travel": False}
 REST_MODES = ("off", "set", "exercise")
 
 
@@ -769,6 +843,7 @@ class SettingsIn(BaseModel):
     # A field left out is unchanged.
     rest_timer_mode: Literal["off", "set", "exercise"] | None = None
     rest_default_s: int | None = Field(default=None, ge=15, le=600, multiple_of=15)
+    travel: bool | None = None
     # Sent by older app copies: off, or on (after every set unless a mode is already chosen).
     rest_timer: bool | None = None
 
@@ -792,7 +867,7 @@ def put_settings(body: SettingsIn, db: DB) -> dict:
         current = settings_dict(db)["rest_timer_mode"]
         mode = "off" if not body.rest_timer else (current if current != "off" else "set")
         save_setting(db, "rest_timer_mode", mode)
-    for key in ("rest_timer_mode", "rest_default_s"):
+    for key in SETTINGS:
         value = getattr(body, key)
         if value is not None:
             save_setting(db, key, value)
@@ -871,18 +946,17 @@ def delete_metrics(date: Date, db: DB) -> Response:
 @router.get("/exercises")
 def library(db: DB) -> dict:
     version = active_version(db)
+    versions = active_versions(db)
     days: dict[int, list[str]] = defaultdict(list)
-    subs: set[int] = set()
-    if version is not None:
-        for day in version.days:
-            for slot in day.slots:
-                for ex_id in (slot.exercise_id, slot.alt_exercise_id):
-                    if ex_id and DAY_NAMES[day.weekday] not in days[ex_id]:
-                        days[ex_id].append(DAY_NAMES[day.weekday])
-        subs = {
-            s.substitute_id
-            for s in db.scalars(select(Swap).where(Swap.program_version_id == version.id))
-        }
+    for day in (d for v in versions for d in v.days):
+        for ex_id in slot_exercise_ids(day):
+            if day_label(day) not in days[ex_id]:
+                days[ex_id].append(day_label(day))
+    subs = set(
+        db.scalars(
+            select(Swap.substitute_id).where(Swap.program_version_id.in_([v.id for v in versions]))
+        )
+    )
     out = []
     for ex in db.scalars(select(Exercise).order_by(Exercise.name)):
         if ex.routine:
@@ -891,7 +965,8 @@ def library(db: DB) -> dict:
             select(SetLog)
             .join(WorkoutSession)
             .where(SetLog.exercise_id == ex.id)
-            .order_by(WorkoutSession.date.desc(), SetLog.set_index)
+            # A gym set if there is one: it is the one to compare with.
+            .order_by(SetLog.travel, WorkoutSession.date.desc(), SetLog.set_index)
         )
         out.append(
             {
@@ -939,23 +1014,25 @@ def patch_exercise(exercise_id: int, body: ExercisePatch, db: DB) -> dict:
 @router.get("/exercises/{exercise_id}")
 def card(exercise_id: int, db: DB) -> dict:
     ex = exercise_or_404(db, exercise_id)
-    version = active_version(db)
-    day_names = slot_names(db, version)
-    summary = exercise_summary(db, ex, version, Date.max, day_names)
+    versions = active_versions(db)
+    day_names = slot_names(versions)
+    summary = exercise_summary(db, ex, versions, Date.max, day_names)
     plan = []
-    if version is not None:
-        for day in version.days:
-            for slot in day.slots:
-                if exercise_id in (slot.exercise_id, slot.alt_exercise_id):
-                    plan.append(
-                        {
-                            "day": DAY_NAMES[day.weekday],
-                            "code": slot.code,
-                            "sets_text": slot.sets_text,
-                            "target_text": slot.target_text,
-                            "optional": slot.optional,
-                        }
-                    )
+    for day in (d for v in versions for d in v.days):
+        for slot in day.slots:
+            # A rotating slot: this exercise's own rounds and dose.
+            turns = [r for r in slot.rotation or [] if r["exercise_id"] == exercise_id]
+            planned = exercise_id in (slot.exercise_id, slot.alt_exercise_id)
+            if turns or (planned and not slot.rotation):
+                plan.append(
+                    {
+                        "day": day_label(day),
+                        "code": slot.code,
+                        "sets_text": str(len(turns)) if turns else slot.sets_text,
+                        "target_text": turns[0]["text"] if turns else slot.target_text,
+                        "optional": slot.optional,
+                    }
+                )
     sessions = []
     rows = db.execute(
         select(WorkoutSession)
@@ -995,7 +1072,7 @@ def card(exercise_id: int, db: DB) -> dict:
     for other_id in [sw["id"] for sw in summary["swaps"]] + summary["same"]:
         other = db.get(Exercise, other_id)
         if other is not None:
-            related[other.id] = exercise_summary(db, other, version, Date.max, day_names)
+            related[other.id] = exercise_summary(db, other, versions, Date.max, day_names)
     excl = ex.exclusion
     return {
         **summary,

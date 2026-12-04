@@ -14,6 +14,10 @@ import {
   outboxDisposition,
   pageList,
   axisDomain,
+  isTravelId,
+  nextStation,
+  roundOf,
+  visibleIds,
   canRemoveSet,
   liftSummary,
   groupByRegion,
@@ -401,4 +405,32 @@ test('Lift tab summary: PRs, improving, flat in words; down only when there is o
   assert.equal(liftSummary(rows).text, '1 PR · 2 improving · 1 flat');
   assert.equal(liftSummary([...rows, { row: { pr: false, change: -3 } }]).text, '1 PR · 2 improving · 1 flat · 1 down');
   assert.equal(liftSummary([]).text, '0 PRs · 0 improving · 0 flat');
+});
+
+test('travel: the switch picks the gym or the travel slots; short keeps the key ones and any begun', () => {
+  const rows = [
+    { id: '1' },
+    { id: 'T-W1' },
+    { id: 'T-1', short: true },
+    { id: 'T-4', begun: false },
+    { id: 'T-5', begun: true },
+  ];
+  assert.ok(isTravelId('T-1') && !isTravelId('1') && !isTravelId(3));
+  assert.deepEqual(visibleIds(rows), ['1']);
+  assert.deepEqual(visibleIds(rows, { short: true }), ['1']); // short is travel's only
+  assert.deepEqual(visibleIds(rows, { travel: true }), ['T-W1', 'T-1', 'T-4', 'T-5']);
+  assert.deepEqual(visibleIds(rows, { travel: true, short: true }), ['T-1', 'T-5']);
+});
+
+test('travel: the rotating slot starts over after its last round', () => {
+  assert.deepEqual([0, 1, 2, 3].map((k) => roundOf(['a', 'b', 'c'], k)), ['a', 'b', 'c', 'a']);
+});
+
+test('travel: next movement is the one with the fewest rounds, in circuit order', () => {
+  const rows = (...logged) => logged.map((n, k) => ({ id: `T-${k + 1}`, logged: n, open: n < 3 }));
+  assert.equal(nextStation(rows(1, 0, 0), 'T-1'), 'T-2');
+  assert.equal(nextStation(rows(1, 1, 1), 'T-3'), 'T-1'); // a new round
+  assert.equal(nextStation(rows(1, 0, 1), 'T-3'), 'T-2'); // one was passed over
+  assert.equal(nextStation(rows(3, 2, 3), 'T-3'), 'T-2');
+  assert.equal(nextStation(rows(3, 3, 3), 'T-3'), null);
 });

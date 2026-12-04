@@ -101,6 +101,26 @@ const exercises = {
   rdl: { name: 'Dumbbell Romanian Deadlift', region: 'Legs › Hamstrings', equip: 'Dumbbells', day: 'Legs', last: [{ w: 45, r: 10 }], lastText: 'last 45 lb DBs × 10' },
   legCurl: { name: 'Seated Leg Curl', region: 'Legs › Hamstrings', equip: 'Machine', day: 'Legs', last: [{ w: 80, r: 12 }] },
   calfRaise: { name: 'Standing Calf Raise', region: 'Legs › Calves', equip: 'Machine', day: 'Legs', last: [{ w: 120, r: 15 }] },
+  // The made-up travel routine's movements.
+  hipCircles: { name: 'Hip Circles', region: 'Other › Other', equip: 'Bodyweight', routine: true },
+  armSwings: { name: 'Arm Swings', region: 'Other › Other', equip: 'Bodyweight', routine: true },
+  ankleRocks: { name: 'Ankle Rocks', region: 'Other › Other', equip: 'Bodyweight', routine: true },
+  backpackRow: {
+    name: 'Backpack Row', region: 'Back › Mid-back', equip: 'Backpack', day: 'Travel',
+    pinned: [{ kind: 'cue', text: 'Pack it evenly and pull to the hip.' }],
+    lastTravel: [{ w: 20, r: 12 }, { w: 20, r: 12 }, { w: 20, r: 10 }], subs: ['bandRow', 'chestRow'], same: ['row'],
+  },
+  bandRow: { name: 'Band Row', region: 'Back › Mid-back', equip: 'Bands' },
+  benchPushup: { name: 'Bench Push-up', region: 'Chest › Mid chest', equip: 'Bodyweight', day: 'Travel' },
+  tempoSquat: { name: 'Tempo Squat', region: 'Legs › Quads', equip: 'Bodyweight', day: 'Travel' },
+  snowAngel: { name: 'Reverse Snow Angel', region: 'Back › Rear delts', equip: 'Bodyweight', day: 'Travel' },
+  floorBridge: { name: 'Floor Bridge', region: 'Hips › Glutes', equip: 'Bodyweight', day: 'Travel' },
+  forearmPlank: { name: 'Forearm Plank', region: 'Core › Anti-extension', equip: 'Bodyweight', measure: 'seconds', day: 'Travel' },
+  sidePlank: {
+    name: 'Side Plank', region: 'Core › Anti-lateral-flexion', equip: 'Bodyweight', measure: 'seconds', perSide: true, day: 'Travel',
+  },
+  childPose: { name: "Child's Pose", region: 'Other › Other', equip: 'Bodyweight', routine: true },
+  chestOpener: { name: 'Chest Opener', region: 'Other › Other', equip: 'Bodyweight', routine: true },
   hipThrust: { name: 'Hip Thrust', region: 'Hips › Glutes', equip: 'Barbell', day: 'Legs', grade: 'Grade 3', last: [{ w: 135, r: 10 }] },
 };
 
@@ -122,6 +142,41 @@ export const PROGRAM = {
   ],
   // Shaped like the API's cardio entries.
   cardio: [{ mode: 'Incline walk', minutes_min: 20, minutes_max: 20, settings: { incline: 8, speed_mph: 3 } }],
+};
+
+// The made-up travel routine, shaped like the API's `travel`.
+const item = (key, block, exercise, dose) => ({
+  key, block, exercise_id: exercise, code: key.slice(2), loggable: false, sets_text: dose, target_text: dose, display_name: exercises[exercise].name,
+});
+const station = (n, exercise, text, more = {}) => ({
+  key: `T-${n}`, block: 'main', exercise_id: exercise, code: String(n), loggable: true, sets_min: 3, sets_max: 3, sets_text: '3',
+  measure: 'reps', target_min: parseInt(text, 10) || null, target_max: null, per_side: false, target_text: text, rest_s: 20,
+  display_name: exercises[exercise].name, ...more,
+});
+export const TRAVEL = {
+  name: 'Travel',
+  version: 'Travel v1',
+  circuit: { rounds: 3, work_s: 40, rest_s: 20, round_rest_s: 60 },
+  slots: [
+    item('T-W1', 'warmup', 'hipCircles', '1 round'),
+    item('T-W2', 'warmup', 'armSwings', '20 each'),
+    item('T-W3', 'warmup', 'ankleRocks', '1 min'),
+    station(1, 'backpackRow', '10-12', { short: true }),
+    station(2, 'benchPushup', '8-12', { short: true }),
+    station(3, 'tempoSquat', '15', { short: true }),
+    station(4, 'snowAngel', '10 slow'),
+    station(5, 'floorBridge', '12-15'),
+    station(6, 'deadBug', 'changes each round', {
+      short: true,
+      rotation: [
+        { exercise_id: 'deadBug', measure: 'reps', target_min: 8, target_max: 8, per_side: true, text: '8/side' },
+        { exercise_id: 'forearmPlank', measure: 'seconds', target_min: 30, target_max: 30, per_side: false, text: '30 s' },
+        { exercise_id: 'sidePlank', measure: 'seconds', target_min: 20, target_max: 20, per_side: true, text: '20 s/side' },
+      ],
+    }),
+    item('T-C1', 'cooldown', 'childPose', '1 min'),
+    item('T-C2', 'cooldown', 'chestOpener', '2 x 30 s'),
+  ],
 };
 
 export const GEAR = ['Bands', 'Hip Halo', 'Straps'];

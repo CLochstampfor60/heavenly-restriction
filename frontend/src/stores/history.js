@@ -3,15 +3,15 @@ import { dateKey } from '../db.js';
 import { e1rm, isPr, topSet } from '../prs.js';
 import { isDeleted } from './deleted.svelte.js';
 import { CATALOG, HISTORY } from './source.svelte.js';
-import { day, exerciseSecondsToday } from './workout.svelte.js';
+import { day, exerciseSecondsToday, setExercise } from './workout.svelte.js';
 
 function todaySession(exerciseId) {
   // Route ids are strings; API ids are numbers.
-  const slots = day.order.map((id) => day.slots[id]).filter((s) => s.doneAs != null && String(s.doneAs) === String(exerciseId));
+  const slots = day.order.map((id) => day.slots[id]);
   const sets = [];
   let stop = null;
   for (const slot of slots) {
-    for (const set of slot.sets) {
+    for (const set of slot.sets.filter((x) => String(setExercise(slot, x)) === String(exerciseId))) {
       if (set.status === 'done' || set.status === 'pr') {
         sets.push({ w: set.w, r: set.r, s: set.s, stopped: false });
       }

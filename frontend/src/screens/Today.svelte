@@ -9,11 +9,13 @@
   import { source } from '../stores/source.svelte.js';
   import {
     blockLabel,
+    circuit,
     day,
     exerciseFor,
     finishAndSync,
     firstUnfinishedId,
-    lastText,
+    hasTravel,
+    lastTextFor,
     later,
     loggedCount,
     markCardio,
@@ -21,22 +23,35 @@
     markStarted,
     openSlots,
     openSwap,
+    order,
     planText,
+    planTitle,
     requiredIds,
     plannedSets,
+    rotates,
+    setWord,
     slotNote,
+    todayCardio,
     todaySeconds,
     toggleGear,
+    toggleShort,
+    toggleTravel,
+    traveling,
     undoStop,
   } from '../stores/workout.svelte.js';
 
   const date = new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
+  const travel = $derived(traveling());
+  const title = $derived(planTitle());
+  const ids = $derived(order());
+  const cardio = $derived(todayCardio());
+  const canShorten = $derived(travel && day.order.some((id) => day.slots[id].plan.short));
   const required = $derived(requiredIds());
   const total = $derived(required.length);
   const doneCount = $derived(required.filter((id) => day.slots[id].status === 'done').length);
   const begun = $derived(
-    day.order.some((id) => day.slots[id].status !== 'todo') || day.cardio.some((c) => c.status !== 'todo'),
+    ids.some((id) => day.slots[id].status !== 'todo') || cardio.some((c) => c.status !== 'todo'),
   );
   const brought = $derived(Object.keys(day.gear).filter((g) => day.gear[g]));
 
@@ -44,12 +59,12 @@
   // moved to Later comes last.
   const groups = $derived.by(() => {
     const out = [];
-    let cardioPlaced = !day.cardio.length;
+    let cardioPlaced = !cardio.length;
     const placeCardio = () => {
       if (!cardioPlaced) out.push({ key: 'cardio', label: blockLabel('cardio'), ids: [] });
       cardioPlaced = true;
     };
-    for (const id of day.order) {
+    for (const id of ids) {
       const slot = day.slots[id];
       const key = slot.later ? 'later' : slot.plan.block;
       if (key === 'cooldown' || key === 'later') placeCardio();
@@ -64,7 +79,7 @@
   // required exercise ended, the button finishes the workout.
   const ENDED = ['done', 'stopped', 'skipped'];
   const hero = $derived.by(() => {
-    if (day.finished || !day.order.length) return null;
+    if (day.finished || !ids.length) return null;
     if (!required.every((id) => ENDED.includes(day.slots[id].status))) {
       const id = firstUnfinishedId();
       const name = day.slots[id] ? exerciseFor(day.slots[id]).name : day.cardio.find((c) => c.id === id)?.mode;
@@ -113,10 +128,10 @@
 <div class="app__scroll">
   <header class="stack-tight">
     <div class="screen-top">
-      <span class="hr-eyebrow">{date}{day.version ? ` · program ${day.version}` : ''}</span>
+      <span class="hr-eyebrow">{date}{title.version ? ` · ${travel ? '' : 'program '}${title.version}` : ''}</span>
       <a href="#/settings" class="hr-icon-btn screen-top__btn" aria-label="Settings"><Icon name="more" /></a>
     </div>
-    <h1 class="title screen-title">Today's workout{day.name ? `: ${day.name}` : ''}</h1>
+    <h1 class="title screen-title">Today's workout{title.name ? `: ${title.name}` : ''}</h1>
     <span class="hr-jjk">Today's Mission</span>
     {#if total}
       <div class="day-progress">
@@ -149,6 +164,27 @@
       <button class="hr-btn hr-btn--secondary" onclick={() => setDemo(true)}>Use demo data</button>
     </section>
   {:else}
+    {#if hasTravel()}
+      <section class="stack" aria-label="Travel">
+        <button class="hr-toggle travel-toggle" role="switch" aria-checked={travel} onclick={toggleTravel}>
+          <span class="option-text">
+            <span class="body-strong">Travel</span>
+            <span class="meta">{travel ? 'On until you switch it off' : 'Do the travel routine instead'}</span>
+          </span>
+          <span class="hr-toggle__switch"></span>
+        </button>
+        {#if canShorten}
+          <button class="hr-toggle travel-toggle" role="switch" aria-checked={day.short} onclick={toggleShort}>
+            <span class="option-text">
+              <span class="body-strong">Short on time</span>
+              <span class="meta">Only the key movements, today</span>
+            </span>
+            <span class="hr-toggle__switch"></span>
+          </button>
+        {/if}
+      </section>
+    {/if}
+
     <section class="stack" aria-label="What I brought today">
       <button class="gear-head" aria-expanded={day.gearOpen} onclick={() => (day.gearOpen = !day.gearOpen)}>
         <span class="option-text">
@@ -168,10 +204,12 @@
 
     {#each groups as group (group.key)}
       <section class="stack" aria-label={group.label}>
-        <span class="hr-eyebrow block-head">{group.label}</span>
+        <span class="hr-eyebrow block-head">
+          {group.label}{group.key === 'main' && travel && circuit() ? ` · ${circuit().rounds} rounds` : ''}
+        </span>
         <div class="stack" role="list">
           {#if group.key === 'cardio'}
-            {#each day.cardio as c (c.id)}
+            {#each cardio as c (c.id)}
               <div role="listitem" class="hr-exrow" class:hr-exrow--done={c.status === 'done'}>
                 <span class="hr-exrow__mark" aria-hidden="true"><Icon name={c.status === 'done' ? 'check' : 'pulse'} /></span>
                 <a class="hr-exrow__body exrow-open" href="#/log/{c.id}">
@@ -211,7 +249,7 @@
                 <span class="hr-exrow__name">{ex.name}</span>
                 {#if !checklist}<span class="hr-tag exrow-tag">{ex.region}</span>{/if}
                 <span class="hr-exrow__meta">
-                  {slot.plan.optional ? 'Optional · ' : ''}{planText(slot)}{#if !checklist}{' · '}{sets ? `${sets} of ${plannedSets(slot)} sets` : lastText(ex)}{/if}
+                  {slot.plan.optional ? 'Optional · ' : ''}{planText(slot)}{#if !checklist}{#if sets}{` · ${sets} of ${plannedSets(slot)} ${setWord(slot)}s`}{:else if !rotates(slot)}{` · ${lastTextFor(slot)}`}{/if}{/if}
                 </span>
                 {#if note}
                   <span class={note.kind === 'info' ? 'hr-exrow__note' : 'hr-exrow__meta'}>{note.text}</span>
@@ -242,7 +280,9 @@
         </div>
       </section>
     {/each}
-    {#if day.order.length}
+    {#if travel}
+      <p class="meta hint">One set of each, then start the next round. Tap any movement to log it. Switch Travel off to get your gym workout back; nothing logged is lost.</p>
+    {:else if ids.length}
       <p class="meta hint">Tap any exercise to log it, in any order. Later moves one to the bottom. Swap picks another for the same muscle. Optional work never counts as missed.</p>
     {:else}
       <p class="body muted hint">Nothing planned today.</p>

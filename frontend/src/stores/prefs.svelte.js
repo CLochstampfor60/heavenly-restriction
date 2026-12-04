@@ -1,4 +1,4 @@
-// Account settings (Settings > Workout). Saved to the account on the server, so the phone and
+// Account settings (Settings > Workout, and Today's Travel switch). Saved to the account on the server, so the phone and
 // the PC agree, and cached in IndexedDB so they apply with no signal. A change made offline is
 // queued like any other write, and wins over the server's copy until it has been sent.
 import { db } from '../db.js';
@@ -9,7 +9,8 @@ import { api, enqueue } from './sync.svelte.js';
 //   restMode:    'off' | 'set' (after every set) | 'exercise' (once an exercise's last planned
 //                set is logged)
 //   defaultRest: seconds, when the program gives no rest; 15 s steps
-export const prefs = $state({ restMode: 'set', defaultRest: 90 });
+//   travel:      Today shows the travel routine until this is switched off
+export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false });
 export const REST_MIN = 15;
 export const REST_MAX = 600;
 
@@ -23,6 +24,7 @@ function fromServer(data) {
   return {
     restMode: data.rest_timer_mode ?? (data.rest_timer === false ? 'off' : 'set'),
     defaultRest: data.rest_default_s ?? 90,
+    travel: !!data.travel,
   };
 }
 
@@ -57,16 +59,21 @@ async function refreshPrefs() {
   }
 }
 
-// Sends both settings, so a later change never loses an earlier one still waiting to be sent
+// Sends every setting, so a later change never loses an earlier one still waiting to be sent
 // (queued changes to the settings replace each other).
 function send() {
   cache();
-  const body = { rest_timer_mode: prefs.restMode, rest_default_s: prefs.defaultRest };
+  const body = { rest_timer_mode: prefs.restMode, rest_default_s: prefs.defaultRest, travel: prefs.travel };
   enqueue({ kind: 'prefs', method: 'PUT', path: '/api/settings', body, coalesce: 'prefs' });
 }
 
 export function setRestMode(mode) {
   prefs.restMode = mode;
+  send();
+}
+
+export function setTravel(on) {
+  prefs.travel = on;
   send();
 }
 

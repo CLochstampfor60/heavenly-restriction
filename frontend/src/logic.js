@@ -76,6 +76,38 @@ export function statusAfterLog(sets) {
   return sets.some((s) => s.status === 'todo') ? 'active' : 'done';
 }
 
+// ---------- Travel mode ----------
+
+// Slots of the travel routine have keys like "T-1", "T-W2" (the server uses the same prefix).
+export function isTravelId(id) {
+  return String(id).startsWith('T-');
+}
+
+// Which of the day's slots Today and the pager show: the gym day's, or the travel routine's. Short
+// on time keeps only the `short` ones, plus any already started, so nothing logged is ever hidden.
+// `rows`: [{ id, short, begun }] in order.
+export function visibleIds(rows, { travel = false, short = false } = {}) {
+  return rows
+    .filter((r) => isTravelId(r.id) === travel && (!travel || !short || r.short || r.begun))
+    .map((r) => r.id);
+}
+
+// What a rotating slot does in round k (0-based); extra rounds start over.
+export function roundOf(rotation, k) {
+  return rotation[k % rotation.length];
+}
+
+// The circuit movement to do next after `from`: the one with the fewest rounds logged, the first
+// of those after `from` in order (wrapping to the start for a new round). null when none is open.
+// `rows`: [{ id, logged, open }] in order.
+export function nextStation(rows, from) {
+  const at = rows.findIndex((r) => r.id === from);
+  const turn = [...rows.slice(at + 1), ...rows.slice(0, at + 1)].filter((r) => r.open);
+  if (!turn.length) return null;
+  const least = Math.min(...turn.map((r) => r.logged));
+  return turn.find((r) => r.logged === least).id;
+}
+
 // ---------- Exercise pager ----------
 
 // The pager's pages in Today's order: each slot of day.order, with the cardio entries placed

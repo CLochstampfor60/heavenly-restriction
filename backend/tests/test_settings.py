@@ -8,7 +8,12 @@ def put(client, **body) -> dict:
 def test_rest_timer_defaults(client) -> None:
     r = client.get("/api/settings")
     assert r.status_code == 200
-    assert r.json() == {"rest_timer_mode": "set", "rest_default_s": 90, "rest_timer": True}
+    assert r.json() == {
+        "rest_timer_mode": "set",
+        "rest_default_s": 90,
+        "travel": False,
+        "rest_timer": True,
+    }
 
 
 def test_each_rest_mode_round_trips(client) -> None:

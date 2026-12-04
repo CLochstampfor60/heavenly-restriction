@@ -11,6 +11,9 @@ change how things work.
 - Travel program: a travel routine can be imported from its own workbook and is kept beside the gym
   program, each with its own version. It reuses exercises already in the library, adds the missing
   ones, and brings its ranked alternatives (as swaps) and its exclusions. Needs a database migration.
+- Today has a Travel switch: one tap swaps the gym workout for the travel routine until you switch it
+  off, with or without a signal. Rounds are logged like sets, one movement can change exercise every
+  round, and a Next button goes round the circuit. Short on time keeps only the key movements.
 
 ### Removed
 - The unused option that let a line chart's axis go below 0. Every chart starts at 0 or above, as

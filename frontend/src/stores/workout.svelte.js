@@ -11,18 +11,22 @@ import {
   firstUnfinished,
   fitSets,
   isLogged,
+  isTravelId,
   nextSetIndex,
+  nextStation,
   openAtFinish,
   pageList,
   placeholderFor,
   reopenSets,
+  roundOf,
   sessionSeconds,
   spanSeconds,
   statusAfterLog,
   unstopSets,
+  visibleIds,
 } from '../logic.js';
 import { e1rm, isPr } from '../prs.js';
-import { prefs } from './prefs.svelte.js';
+import { prefs, setTravel } from './prefs.svelte.js';
 import {
   BLOCKS,
   CATALOG,
@@ -43,6 +47,9 @@ const ENDED = ['done', 'stopped', 'skipped'];
 
 // restToday: the pager's rest timer toggle for today only ('on' | 'off'), or null to follow
 // Settings > Workout > Rest timer.
+// order, slots: the gym day's and the travel routine's together; order() below gives the ones
+// shown. Their ids never clash, so switching Travel on or off loses nothing already logged.
+// short: Short on time, the travel routine's shorter version, for today.
 // startedAt / finishedAt: when Start workout and Finish workout were tapped (ISO), for timing.
 export const day = $state({
   order: [],
@@ -51,6 +58,7 @@ export const day = $state({
   gear: {},
   gearOpen: false,
   finished: false,
+  short: false,
   restToday: null,
   startedAt: null,
   finishedAt: null,
@@ -60,7 +68,8 @@ export const ui = $state({ swapFor: null, banner: null });
 
 function blankDay() {
   const slots = {};
-  for (const p of PROGRAM.slots) {
+  const planned = [...PROGRAM.slots, ...(PROGRAM.travel?.slots ?? [])];
+  for (const p of planned) {
     slots[p.id] = {
       id: p.id,
       exerciseId: p.exercise,
@@ -76,16 +85,15 @@ function blankDay() {
     };
   }
   return {
-    name: PROGRAM.name,
-    version: PROGRAM.version,
     programKey: `${PROGRAM.version}/${PROGRAM.dayKey ?? PROGRAM.name}`,
-    order: PROGRAM.slots.map((p) => p.id),
+    order: planned.map((p) => p.id),
     slots,
     // log: what is done on it (type, minutes, incline, mph, level), prefilled from the program.
     cardio: PROGRAM.cardio.map((c) => ({ ...c, status: 'todo', log: cardioDefaults(c) })),
     gear: Object.fromEntries(GEAR.map((g) => [g, false])),
     gearOpen: false,
     finished: false,
+    short: false,
     restToday: null,
     startedAt: null,
     finishedAt: null,
@@ -126,6 +134,7 @@ function sessionRow() {
     order: day.order,
     gear: day.gear,
     finished: day.finished,
+    short: day.short,
     restToday: day.restToday,
     cardioLog: Object.fromEntries(day.cardio.map((c) => [c.id, c.log])),
     startedAt: day.startedAt,
@@ -141,6 +150,12 @@ function sessionRow() {
   });
 }
 
+// Travel slots are sent only when travel mode is on or was used today, so a gym day's session
+// stays just the gym day's.
+function sent(id) {
+  return !isTravelId(id) || traveling() || day.slots[id].status !== 'todo' || day.slots[id].doneAs != null;
+}
+
 // What the server keeps of the session-level state.
 function serverState() {
   return {
@@ -151,9 +166,10 @@ function serverState() {
     cardio_log: Object.fromEntries(day.cardio.map((c) => [c.id, c.log])),
     started_at: day.startedAt,
     finished_at: day.finishedAt,
-    order: [...day.order],
+    short: day.short,
+    order: day.order.filter(sent),
     slots: Object.fromEntries(
-      Object.values(day.slots).map((s) => [
+      Object.values(day.slots).filter((s) => sent(s.id)).map((s) => [
         s.id,
         { status: s.status, swapped_to: s.swappedTo, done_as: s.doneAs, later: s.later, planned_sets: s.planned },
       ]),
@@ -168,7 +184,7 @@ function saveSet(slot, k) {
     date: today,
     slotId: slot.id,
     set: k,
-    exerciseId: slot.doneAs,
+    exerciseId: set.ex ?? slot.doneAs,
     w: set.w,
     r: set.r ?? null,
     s: set.s ?? null,
@@ -210,10 +226,13 @@ onResult('set', (reply) => {
 });
 
 function restore(session, sets, stops) {
+  // Slots the saved copy does not know yet (a routine imported since) go last.
+  const order = session.order.filter((id) => day.slots[id]);
   Object.assign(day, {
-    order: session.order,
+    order: [...order, ...day.order.filter((id) => !order.includes(id))],
     gear: session.gear,
     finished: session.finished,
+    short: session.short ?? false,
     restToday: session.restToday ?? null,
     startedAt: session.startedAt ?? null,
     finishedAt: session.finishedAt ?? null,
@@ -229,7 +248,15 @@ function restore(session, sets, stops) {
     const slot = day.slots[row.slotId];
     if (!slot) continue;
     while (slot.sets.length < row.set) slot.sets.push({ status: 'todo' });
-    slot.sets[row.set] = { w: row.w, r: row.r, s: row.s, rir: row.rir, status: row.pr ? 'pr' : 'done', at: row.loggedAt };
+    slot.sets[row.set] = {
+      w: row.w,
+      r: row.r,
+      s: row.s,
+      rir: row.rir,
+      status: row.pr ? 'pr' : 'done',
+      at: row.loggedAt,
+      ex: row.exerciseId,
+    };
   }
   // A stop marks its own set only; it never covers sets logged after the exercise reopened.
   for (const row of stops) {
@@ -237,7 +264,7 @@ function restore(session, sets, stops) {
     if (!slot) continue;
     while (slot.sets.length < row.set) slot.sets.push({ status: 'todo' });
     if (!isLogged(slot.sets[row.set] ?? { status: 'todo' })) {
-      slot.sets[row.set] = { w: row.w, status: 'stopped', symptom: row.symptom, note: row.note };
+      slot.sets[row.set] = { w: row.w, status: 'stopped', symptom: row.symptom, note: row.note, ex: row.exerciseId };
     }
   }
   // Today's set count (added or removed sets), then: sets left to do on an ended exercise show
@@ -291,13 +318,12 @@ function fromServer(s) {
     symptom: x.symptom,
     note: x.note,
   }));
-  const order = s.order.filter((k) => day.slots[k]);
-  for (const k of day.order) if (!order.includes(k)) order.push(k);
   return {
     session: {
-      order,
+      order: s.order,
       gear: s.gear,
       finished: s.finished,
+      short: s.short ?? false,
       restToday: s.rest_timer ?? null,
       cardioLog: s.cardio_log ?? {},
       startedAt: s.started_at ?? null,
@@ -329,6 +355,7 @@ export async function loadToday() {
       (server.sets.length ||
         server.stops.length ||
         server.finished ||
+        server.short ||
         server.rest_timer ||
         server.started_at ||
         Object.keys(server.cardio_log ?? {}).length ||
@@ -352,7 +379,7 @@ export async function loadToday() {
   // The full library, cached for the swap sheet's "All exercises" (so it works with no signal).
   if (!source.demo) loadLibrary(lastText).catch(() => {});
   // From here on, every change to session-level state is written through.
-  let sent = JSON.stringify(serverState());
+  let last = JSON.stringify(serverState());
   $effect.root(() => {
     $effect(() => {
       db.sessions.put(sessionRow()).catch(warn);
@@ -360,8 +387,8 @@ export async function loadToday() {
     $effect(() => {
       const body = serverState();
       const json = JSON.stringify(body);
-      if (json === sent) return;
-      sent = json;
+      if (json === last) return;
+      last = json;
       enqueue({ kind: 'state', method: 'PUT', path: path(), body, coalesce: `state/${today}` });
     });
   });
@@ -376,6 +403,84 @@ export async function resetToday() {
   });
   location.hash = '#/';
   location.reload();
+}
+
+// ---------- Travel mode ----------
+
+// Travel is on (and there is a travel routine): Today and the pager show it, not the gym day.
+export function traveling() {
+  return prefs.travel && !!PROGRAM.travel;
+}
+
+export function hasTravel() {
+  return !!PROGRAM.travel;
+}
+
+// One tap, kept until switched off. Nothing already logged today is lost either way.
+export function toggleTravel() {
+  setTravel(!prefs.travel);
+  skipRest();
+}
+
+export function toggleShort() {
+  day.short = !day.short;
+}
+
+// The slots shown today, in order: the gym day's, or the travel routine's.
+export function order() {
+  const rows = day.order.map((id) => {
+    const slot = day.slots[id];
+    return { id, short: slot.plan.short, begun: slot.status !== 'todo' || slot.doneAs != null };
+  });
+  return visibleIds(rows, { travel: traveling(), short: day.short });
+}
+
+// Cardio belongs to the gym day.
+export function todayCardio() {
+  return traveling() ? [] : day.cardio;
+}
+
+// What today is called, and the program version it comes from.
+export function planTitle() {
+  return traveling() ? PROGRAM.travel : PROGRAM;
+}
+
+export function circuit() {
+  return PROGRAM.travel?.circuit ?? null;
+}
+
+// A movement of the travel circuit: its sets are rounds.
+export function inCircuit(slot) {
+  return isTravelId(slot.id) && slot.plan.loggable;
+}
+
+export function setWord(slot) {
+  return inCircuit(slot) ? 'round' : 'set';
+}
+
+// A slot whose exercise changes every round, unless it was swapped for one exercise.
+export function rotates(slot) {
+  return !!slot.plan.rotation && slot.swappedTo == null;
+}
+
+// The set the next log fills: the first one to do (a skipped one counts, since logging reopens
+// the exercise), else an extra one at the end.
+export function activeIndex(slot) {
+  const k = slot.sets.findIndex((s) => s.status === 'todo' || s.status === 'skipped');
+  return k === -1 ? slot.sets.length : k;
+}
+
+// The circuit movement to do after this one, with its round number, or null.
+export function stationAfter(slotId) {
+  const ids = order().filter((id) => inCircuit(day.slots[id]));
+  const rows = ids.map((id) => {
+    const s = day.slots[id];
+    return { id, logged: loggedCount(s), open: !ENDED.includes(s.status) };
+  });
+  const id = nextStation(rows, slotId);
+  if (id == null || id === slotId) return null;
+  const slot = day.slots[id];
+  return { id, name: exerciseFor(slot).name, round: activeIndex(slot) + 1 };
 }
 
 // ---------- Reading ----------
@@ -393,21 +498,30 @@ function gearAlternative(exerciseId) {
   return ex?.gear && !day.gear[ex.gear] ? ex.alt : null;
 }
 
-export function exerciseFor(slot) {
+// The exercise a slot is done with; for a rotating slot, the one of round k (default: the next).
+export function exerciseFor(slot, k = null) {
+  if (rotates(slot)) return CATALOG[roundOf(slot.plan.rotation, k ?? activeIndex(slot)).exercise];
   return CATALOG[slot.doneAs ?? slot.swappedTo ?? gearAlternative(slot.exerciseId) ?? slot.exerciseId];
 }
 
 // How sets are measured for this slot's exercise: the plan's own target when doing the planned
 // exercise (or its either/or option), otherwise the substitute's default.
-export function measureFor(slot) {
-  const ex = exerciseFor(slot);
-  const planned = ex.id === slot.exerciseId || ex.id === slot.plan.alt;
+export function measureFor(slot, k = null) {
+  const ex = exerciseFor(slot, k);
+  const target = targetFor(slot, k);
   return {
-    measure: planned ? slot.plan.target.measure : (ex.measure ?? 'reps'),
-    perSide: planned ? slot.plan.target.perSide : !!ex.perSide,
+    measure: target?.measure ?? ex.measure ?? 'reps',
+    perSide: target ? target.perSide : !!ex.perSide,
     assisted: !!ex.assisted,
-    min: planned ? slot.plan.target.min : null,
+    min: target?.min ?? null,
   };
+}
+
+// The plan's target for set k, or null when a substitute is being done.
+export function targetFor(slot, k = null) {
+  if (rotates(slot)) return roundOf(slot.plan.rotation, k ?? activeIndex(slot)).target;
+  const id = exerciseFor(slot).id;
+  return id === slot.exerciseId || id === slot.plan.alt ? slot.plan.target : null;
 }
 
 function range(min, max) {
@@ -417,6 +531,7 @@ function range(min, max) {
 // "3 × 8–12", "2 × 30 s / side", "2–3 × 5–8", or the program's own words when not parsed.
 export function targetText(plan) {
   const t = plan.target;
+  if (t.words) return t.words;
   if (t.min == null) return t.text ?? '';
   const unit = t.measure === 'seconds' ? ' s' : '';
   return `${range(t.min, t.max)}${unit}${t.perSide ? ' / side' : ''}`;
@@ -425,6 +540,7 @@ export function targetText(plan) {
 export function planText(slot) {
   const p = slot.plan;
   if (!p.loggable) return p.setsText ?? '';
+  if (rotates(slot)) return `${p.sets} rounds, varied`;
   return `${range(p.setsMin, p.sets)} × ${targetText(p)}`;
 }
 
@@ -445,10 +561,26 @@ export function lastText(ex) {
   return `last ${setText(ex, ex.last[0])}`;
 }
 
-// Placeholder values for set k: see logic.js (no weight is offered on the very first log).
+// The exercise as this slot sees it: in travel mode, last time means the last travel workout.
+function seenFrom(slot, ex) {
+  return isTravelId(slot.id) ? { ...ex, lastText: undefined, last: ex.lastTravel ?? [] } : ex;
+}
+
+export function lastTextFor(slot, ex = exerciseFor(slot)) {
+  return lastText(seenFrom(slot, ex));
+}
+
+// Placeholder values for set k: see logic.js (no weight is offered on the very first log, except
+// in the travel circuit, which is bodyweight: 0). A rotating slot looks at the same exercise's
+// earlier rounds.
 export function priorFor(ex, k, slot) {
-  const earlier = slot?.sets.slice(0, k).findLast((s) => s.status === 'done' || s.status === 'pr');
-  return placeholderFor(ex.last, k, earlier, slot?.plan.target.min);
+  const spin = rotates(slot) ? slot.plan.rotation.length : 1;
+  const earlier = slot.sets
+    .slice(0, k)
+    .findLast((s, i) => isLogged(s) && (k - i) % spin === 0);
+  const min = targetFor(slot, k)?.min ?? slot.plan.target.min;
+  const prior = placeholderFor(seenFrom(slot, ex).last, Math.floor(k / spin), earlier, min);
+  return inCircuit(slot) ? { ...prior, w: prior.w ?? 0 } : prior;
 }
 
 export function loggedCount(slot) {
@@ -460,6 +592,7 @@ export function slotNote(slot) {
   const stop = slot.status === 'stopped' && slot.sets.find((set) => set.status === 'stopped');
   if (stop) return { kind: 'plain', text: `Stopped · ${stop.symptom}` };
   if (slot.status === 'skipped' && slot.plan.loggable) return { kind: 'plain', text: 'Skipped' };
+  if (rotates(slot)) return slot.later ? { kind: 'plain', text: 'Moved to later' } : null;
   const ex = exerciseFor(slot);
   const planned = CATALOG[slot.exerciseId];
   if (ex.id !== planned.id && ex.id !== slot.plan.alt) {
@@ -472,7 +605,7 @@ export function slotNote(slot) {
 
 // Required slots: not optional, and not the warm-up / cool-down checklist items.
 export function requiredIds() {
-  return day.order.filter((id) => !day.slots[id].plan.optional && day.slots[id].plan.loggable);
+  return order().filter((id) => !day.slots[id].plan.optional && day.slots[id].plan.loggable);
 }
 
 // How today stands for the calendar: null until something is logged, then partial, then
@@ -487,12 +620,16 @@ export function dayStatus() {
   return all.some((s) => s.doneAs) ? 'partial' : null;
 }
 
+// The exercise a set was logged under (a rotating slot has several).
+export function setExercise(slot, set) {
+  return set.ex ?? slot.doneAs;
+}
+
 // Completed sets logged today under this exercise, in program order.
 export function todaySets(exerciseId) {
   return day.order
     .map((id) => day.slots[id])
-    .filter((s) => s.doneAs === exerciseId)
-    .flatMap((s) => s.sets.filter((set) => set.status === 'done' || set.status === 'pr'));
+    .flatMap((s) => s.sets.filter((set) => isLogged(set) && setExercise(s, set) === exerciseId));
 }
 
 // Every completed set before this one: past sessions without a stop, last time, and today.
@@ -509,7 +646,9 @@ function hasStop(slot) {
 
 // A stop today (not undone) means no personal record for that exercise today, as on the server.
 function stoppedToday(exerciseId) {
-  return Object.values(day.slots).some((s) => s.doneAs === exerciseId && hasStop(s));
+  return Object.values(day.slots).some((s) =>
+    s.sets.some((set) => set.status === 'stopped' && setExercise(s, set) === exerciseId),
+  );
 }
 
 // Ranked substitutions first (plus the either/or option), then other exercises for the muscle.
@@ -518,7 +657,7 @@ function stoppedToday(exerciseId) {
 export function swapGroups(slot) {
   const planned = CATALOG[slot.exerciseId];
   const current = exerciseFor(slot).id;
-  const option = (id) => ({ id, name: CATALOG[id].name, meta: lastText(CATALOG[id]) });
+  const option = (id) => ({ id, name: CATALOG[id].name, meta: lastTextFor(slot, CATALOG[id]) });
   const groups = [
     { label: 'Either / or', ids: slot.plan.alt ? [slot.plan.alt] : [] },
     { label: 'Your substitutions', ids: planned.subs ?? [] },
@@ -560,8 +699,8 @@ async function fillMissingExercises() {
 // Every page of today's pager, in Today's order: [{ kind: 'slot' | 'cardio', id }].
 export function pages() {
   return pageList(
-    day.order.map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })),
-    day.cardio,
+    order().map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })),
+    todayCardio(),
   );
 }
 
@@ -576,10 +715,14 @@ export function pageInfo(page) {
   return { name: exerciseFor(slot).name, status: slot.status, optional: slot.plan.optional, item: !slot.plan.loggable, slot };
 }
 
-// Where Start workout / Continue opens the pager.
+// Where Start workout / Continue opens the pager. In the travel circuit that is the movement
+// whose turn it is, not the first one with rounds left.
 export function firstUnfinishedId() {
   const list = pages();
-  return list[firstUnfinished(list.map(pageInfo))]?.id;
+  const id = list[firstUnfinished(list.map(pageInfo))]?.id;
+  if (!day.slots[id] || !inCircuit(day.slots[id])) return id;
+  const ids = order().filter((x) => inCircuit(day.slots[x]));
+  return stationAfter(ids.at(-1))?.id ?? id;
 }
 
 export function restLeft() {
@@ -587,7 +730,7 @@ export function restLeft() {
 }
 
 export function blockLabel(block) {
-  return BLOCKS[block] ?? block;
+  return BLOCKS[traveling() && block === 'main' ? 'circuit' : block] ?? block;
 }
 
 // ---------- Today ----------
@@ -630,14 +773,16 @@ export function todaySeconds() {
 
 // One exercise today: its first to its last logged set.
 export function exerciseSecondsToday(exerciseId) {
-  const slots = Object.values(day.slots).filter((s) => s.doneAs != null && String(s.doneAs) === String(exerciseId));
-  return spanSeconds(loggedTimes(slots));
+  const sets = Object.values(day.slots).flatMap((s) =>
+    s.sets.filter((x) => isLogged(x) && x.at && String(setExercise(s, x)) === String(exerciseId)),
+  );
+  return spanSeconds(sets.map((x) => x.at));
 }
 
 // What Finish would end: see openAtFinish in logic.js.
 export function openSlots() {
   return openAtFinish(
-    day.order.map((id) => {
+    order().map((id) => {
       const s = day.slots[id];
       return { id, status: s.status, optional: s.plan.optional, loggable: s.plan.loggable, logged: loggedCount(s) };
     }),
@@ -719,7 +864,7 @@ export function logSet(slotId, { w, r, s, rir }) {
     isPr(value, priorSets(ex.id), { assisted: m.assisted, measure: m.measure, repFloor: m.min });
   const wasDone = slot.status === 'done' && !slot.sets.some((x) => x.status === 'todo');
   slot.doneAs = ex.id;
-  slot.sets[k] = { ...value, rir, status: pr ? 'pr' : 'done', at: new Date().toISOString() };
+  slot.sets[k] = { ...value, rir, status: pr ? 'pr' : 'done', at: new Date().toISOString(), ex: ex.id };
   saveSet(slot, k);
   ui.banner = pr
     ? { slotId, text: setText(ex, value, m.perSide), e1: !m.assisted && m.measure === 'reps' && w ? Math.round(e1rm(w, r)) : null }
@@ -817,7 +962,7 @@ export function stopSlot(slotId, { w, symptom, note }) {
   slot.doneAs = exerciseFor(slot).id;
   slot.sets = slot.sets.map((set, i) => {
     if (i < k) return set;
-    if (i === k) return { w, status: 'stopped', symptom, note };
+    if (i === k) return { w, status: 'stopped', symptom, note, ex: slot.doneAs };
     return { status: 'skipped' };
   });
   const row = {

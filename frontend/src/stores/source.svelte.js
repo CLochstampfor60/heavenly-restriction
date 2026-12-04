@@ -3,11 +3,13 @@
 //
 // CATALOG[id]: { id, name, region: 'Region › Muscle', equip, assisted, measure: 'reps'|'seconds',
 //                perSide, routine, pinned: [{kind, text}], last: [{w, r, s}] by set number,
-//                lastText?, subs: [id], same: [id], media?, plan?, excluded?, grade? }
-// PROGRAM:     { name, version, live, slots: [slot], cardio: [cardio], notes }
+//                lastTravel (the same, from travel workouts), lastText?, subs: [id], same: [id], media?, plan?, excluded?, grade? }
+// PROGRAM:     { name, version, live, slots: [slot], cardio: [cardio], notes, travel }
+//   travel:    the travel routine, or null: { name, version, circuit: { rounds, work_s, rest_s,
+//              round_rest_s }, slots: [slot] }; always loaded, so the switch works offline
 //   slot:      { id, exercise, alt, block, code, optional, loggable, sets, setsMin, setsText,
 //                target: { measure, min, max, perSide, text }, rest (s or null), notes,
-//              displayName }
+//              displayName, short, rotation: [{ exercise, target }] (one per round) or null }
 // HISTORY[id]: past sessions, oldest first: { date, sets: [[w, r, s]], stop?, note? }
 import { dateKey } from '../db.js';
 import * as demo from '../fixtures/demo.js';
@@ -17,7 +19,7 @@ import { cachedGet } from './sync.svelte.js';
 
 export const CATALOG = {};
 export const HISTORY = {};
-export const PROGRAM = { name: '', version: '', live: false, slots: [], cardio: [], notes: [] };
+export const PROGRAM = { name: '', version: '', live: false, slots: [], cardio: [], notes: [], travel: null };
 export const source = $state({ demo: isDemo(), status: 'loading', cached: false, error: '' });
 
 export const BLOCKS = {
@@ -27,6 +29,7 @@ export const BLOCKS = {
   forearm: 'Forearm block',
   cardio: 'Cardio',
   cooldown: 'Cool-down',
+  circuit: 'Main circuit', // the travel routine's main block
 };
 
 function fromApi(e) {
@@ -41,9 +44,29 @@ function fromApi(e) {
     routine: !!e.routine,
     pinned: (e.pinned ?? []).map((p) => ({ kind: p.kind, text: p.text })),
     last: (e.last ?? []).map((s) => ({ w: s.w ?? 0, r: s.r, s: s.s })),
+    lastTravel: (e.last_travel ?? []).map((s) => ({ w: s.w ?? 0, r: s.r, s: s.s })),
     subs: (e.swaps ?? []).map((s) => s.id),
     same: e.same ?? [],
   };
+}
+
+// The travel sheet's own words ("8 each way"): they say more than the parsed count.
+const words = (text) => text?.replace(/(\d)-(?=\d)/g, '$1–') ?? null;
+
+function travelFromApi(t) {
+  return t && { name: t.name, version: t.version, circuit: t.circuit, slots: t.slots.map(travelSlot) };
+}
+
+function travelSlot(s) {
+  const slot = slotFromApi(s);
+  slot.target.words = words(s.target_text);
+  slot.short = !!s.short;
+  slot.rotation =
+    s.rotation?.map((r) => ({
+      exercise: r.exercise_id,
+      target: { measure: r.measure, min: r.target_min, max: r.target_max, perSide: r.per_side, words: words(r.text) },
+    })) ?? null;
+  return slot;
 }
 
 function slotFromApi(s) {
@@ -98,6 +121,7 @@ function loadDemo() {
       notes: [],
       displayName: demo.CATALOG[p.exercise].name,
     })),
+    travel: travelFromApi(demo.TRAVEL),
   });
 }
 
@@ -127,6 +151,7 @@ export async function loadSource(date = dateKey()) {
     notes: data.day?.notes ?? [],
     slots: data.slots.map(slotFromApi),
     cardio: data.cardio.map(cardioFrom),
+    travel: travelFromApi(data.travel ?? null),
   });
   source.status = data.version ? 'ready' : 'empty';
   return data.session;
@@ -182,6 +207,7 @@ export function catalogFromLibrary(row) {
     routine: false,
     pinned: [],
     last: row.last ?? [],
+    lastTravel: [],
     subs: [],
     same: [],
   };
@@ -208,7 +234,7 @@ export async function loadLibrary(lastText) {
         .flatMap((id) => [...(CATALOG[id].subs ?? []), ...(CATALOG[id].same ?? [])])
         .filter((id) => !inProgram.has(id)),
     );
-    return Object.values(CATALOG).map((ex) => {
+    return Object.values(CATALOG).filter((ex) => !ex.routine).map((ex) => {
       const [region, muscle] = ex.region.split(' › ');
       return {
         ...ex,
