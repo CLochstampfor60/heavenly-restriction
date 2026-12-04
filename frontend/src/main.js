@@ -22,18 +22,27 @@ registerServiceWorker();
 // opens from this phone's copy and changes queue until sign-in. Then load today's program (API,
 // or demo data) and resume the session before the first render.
 const target = document.getElementById('app');
+// A step that fails never keeps the app from opening.
+async function attempt(step) {
+  try {
+    await step();
+  } catch (error) {
+    console.error('A startup step failed; opening the app without it.', error);
+  }
+}
+
 async function start() {
-  await restoreSettings();
-  await checkAuth();
+  await attempt(restoreSettings);
+  await attempt(checkAuth);
   if (needsSignIn()) {
     location.hash = '#/login';
     mount(App, { target });
     return;
   }
-  await loadPrefs(); // before loadToday, so a rest timer left running obeys the setting
-  await loadDeleted(); // sets deleted from history stay hidden, offline too
-  await loadToday();
-  await resendMissedDays();
+  await attempt(loadPrefs); // before loadToday, so a rest timer left running obeys the setting
+  await attempt(loadDeleted); // sets deleted from history stay hidden, offline too
+  await attempt(loadToday);
   mount(App, { target });
+  resendMissedDays(); // after the app is open; it never throws
 }
 start();

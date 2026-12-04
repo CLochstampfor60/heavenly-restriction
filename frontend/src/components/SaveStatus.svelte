@@ -5,7 +5,7 @@
   import { source } from '../stores/source.svelte.js';
   import { sync } from '../stores/sync.svelte.js';
 
-  const status = $derived(saveStatus({ total: sync.pending, offline: sync.offline }));
+  const status = $derived(saveStatus({ total: sync.pending, offline: sync.offline, failed: sync.failed }));
 </script>
 
 {#if !source.demo && sync.authRequired}

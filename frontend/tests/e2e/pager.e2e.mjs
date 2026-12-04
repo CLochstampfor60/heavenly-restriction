@@ -1361,34 +1361,44 @@ test("Today's menu leads to Settings, and an added exercise follows a switch", a
   assert.deepEqual(errors, []);
 });
 
-// ---------- Sync with the server ----------
+// ---------- Real mode: sync, and opening on data an older version left ----------
 
-// Real mode against a made-up API answered here: nothing leaves the browser.
-test("the day's state reaches the server, and days an older version never sent are sent again once", async () => {
+// The app against a made-up API answered here: nothing leaves the browser. `refuse`: dates whose
+// session state the server answers with a 422. `broken`: the program lacks its exercise's details.
+async function realPhone({ refuse = [], broken = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
   await context.addInitScript(() => delete Navigator.prototype.serviceWorker); // it would answer instead of the routes below
   const page = await context.newPage();
+  await page.clock.setFixedTime(new Date('2026-12-04T18:00:00')); // the day 0.7.0 came out
   const errors = [];
   const puts = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => /Could not (queue|send)/.test(m.text()) && errors.push(m.text()));
-  const exercise = { id: 1, name: 'Made-up Row', region: 'Back', muscle: 'Lats', last: [], swaps: [], same: [], pinned: [] };
-  const slot = {
-    key: '1', block: 'main', exercise_id: 1, code: '1', loggable: true, optional: false, sets_min: 3, sets_max: 3, sets_text: '3',
-    measure: 'reps', target_min: 8, target_max: 10, per_side: false, target_text: '8-10', display_name: exercise.name,
-  };
-  const day = { key: 'd', weekday: 0, name: 'Made-up day', notes: [] };
+  const names = { 1: 'Made-up Row', 2: 'Made-up Primer', 3: 'Made-up Hip Primer', 4: 'Made-up Recovery' };
+  const exercises = Object.fromEntries(
+    Object.entries(names).map(([id, name]) => [
+      id,
+      { id: Number(id), name, region: 'Back', muscle: 'Lats', last: [], swaps: [], same: [], pinned: [], routine: id !== '1' },
+    ]),
+  );
+  const item = (key, block, id) => ({
+    key, block, exercise_id: id, code: key, loggable: false, optional: false, sets_text: '1 round', measure: 'reps', display_name: names[id],
+  });
+  const lift = { ...item('1', 'main', 1), loggable: true, sets_min: 3, sets_max: 3, sets_text: '3', target_min: 8, target_max: 10, target_text: '8-10' };
+  // The warm-up is two items now; it was one when the workout was saved.
+  const slots = [item('WU', 'warmup', 2), item('WU.2', 'warmup', 3), lift, item('CD', 'cooldown', 4)];
+  const day = { key: 'd', weekday: 4, name: 'Made-up day', notes: [] };
   const cardio = [{ mode: 'Bike', minutes_min: 20, minutes_max: 20, settings: {} }];
   const replies = {
     '/api/auth/status': { authenticated: true, setup_required: false },
-    '/api/today': { version: 'v1', day, slots: [slot], cardio, travel: null, exercises: { 1: exercise }, session: null },
-    '/api/plans': { days: [{ ...day, slots: [slot], cardio }], exercises: { 1: exercise } },
+    '/api/today': { version: 'v1', day, slots, cardio, travel: null, exercises: broken ? {} : exercises, session: null },
+    '/api/plans': { days: [{ ...day, slots, cardio }], exercises },
     '/api/exercises': { exercises: [] },
   };
   await context.route('**/api/**', (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (request.method() === 'PUT') puts.push({ pathname, body: request.postDataJSON() });
+    if (refuse.some((date) => pathname.endsWith(date))) return route.fulfill({ status: 422, json: { detail: 'no' } });
     return route.fulfill({ json: replies[pathname] ?? {} });
   });
   const sent = (date) => puts.filter((p) => p.pathname === `/api/sessions/${date}`);
@@ -1396,29 +1406,112 @@ test("the day's state reaches the server, and days an older version never sent a
     for (let k = 0; k < 50 && !ok(); k++) await page.waitForTimeout(100);
     assert.ok(ok());
   };
+  // Session rows as 0.6.2 wrote them, put on the phone before the app starts again.
+  const seed = async (rows) => {
+    await page.goto(`${BASE}/#/settings`);
+    await page.getByRole('heading', { name: 'Settings' }).waitFor();
+    await page.waitForTimeout(300);
+    await page.goto(`${BASE}/manifest.webmanifest`); // same origin, app not running
+    await page.evaluate(async (list) => {
+      const open = indexedDB.open('heavenly-restriction-live');
+      const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+      const tx = idb.transaction(['sessions', 'prefs'], 'readwrite');
+      tx.objectStore('prefs').clear();
+      for (const row of list) tx.objectStore('sessions').put(row);
+      await new Promise((ok) => (tx.oncomplete = ok));
+      idb.close();
+    }, rows);
+  };
+  const stored = (date) =>
+    page.evaluate(async (d) => {
+      const open = indexedDB.open('heavenly-restriction-live');
+      const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+      const get = idb.transaction('sessions').objectStore('sessions').get(d);
+      return new Promise((ok) => (get.onsuccess = () => ok(get.result)));
+    }, date);
+  return { context, page, errors, sent, until, seed, stored };
+}
+
+// A finished day as 0.6.2 left it: Done and Skip, a swap, cardio, times and Finish, never sent.
+const oldDay = (date, more = {}) => ({
+  date,
+  program: 'v1/d',
+  order: ['WU', '1', 'CD'],
+  gear: { Bands: true },
+  finished: true,
+  restToday: null,
+  startedAt: `${date}T17:00:00.000Z`,
+  finishedAt: `${date}T18:00:00.000Z`,
+  cardio: { cardio1: 'done' },
+  cardioLog: { cardio1: { type: 'air_bike', minutes: 20, incline: null, mph: null, level: null } },
+  slots: {
+    WU: { status: 'done', swappedTo: null, doneAs: null, later: false, planned: null },
+    1: { status: 'done', swappedTo: 1, doneAs: 1, later: false, planned: 4 },
+    CD: { status: 'skipped', swappedTo: null, doneAs: null, later: false, planned: null },
+  },
+  rest: { running: false, endsAt: 0, total: 0 },
+  ...more,
+});
+
+test("the day's state reaches the server as it changes", async () => {
+  const { page, errors, sent, until } = await realPhone();
   await page.goto(`${BASE}/#/`);
   await page.getByRole('button', { name: 'Mark Bike done' }).click();
-  await until(() => puts.some((p) => p.pathname.startsWith('/api/sessions/') && p.body.cardio?.cardio1 === 'done'));
+  await until(() => sent('2026-12-04').some((p) => p.body.cardio.cardio1 === 'done'));
+  assert.deepEqual(errors, []);
+});
 
-  // What an older version left behind: the day on the phone, never sent.
-  await page.evaluate(async () => {
-    const open = indexedDB.open('heavenly-restriction-live');
-    const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
-    const tx = idb.transaction(['sessions', 'prefs'], 'readwrite');
-    const row = (date, status) => ({ date, order: ['1'], slots: { 1: { status } }, cardio: {}, finished: status === 'done' });
-    tx.objectStore('sessions').put(row('2026-11-24', 'done'));
-    tx.objectStore('sessions').put(row('2026-11-25', 'todo'));
-    tx.objectStore('prefs').delete('stateResent');
-    await new Promise((ok) => (tx.oncomplete = ok));
-    idb.close();
+// 0.7.0 opened as a blank page here: the new warm-up item went after the cool-down.
+for (const [what, order] of [
+  ['as 0.6.2 saved it', ['WU', '1', 'CD']],
+  ['as 0.7.0 saved it again', ['WU', '1', 'CD', 'WU.2']],
+]) {
+  test(`Today opens on a workout saved before the program changed, ${what}`, async () => {
+    const { page, errors, sent, until, seed, stored } = await realPhone();
+    await seed([oldDay('2026-12-04', { order }), oldDay('2026-12-03'), oldDay('2026-12-02', { finished: false, startedAt: null, cardio: {}, slots: {} })]);
+    await page.goto(`${BASE}/#/`);
+    await page.waitForSelector('.hr-exrow');
+    assert.deepEqual((await names(page)).slice(0, 3), ['Made-up Primer', 'Made-up Hip Primer', 'Made-up Row']);
+    await until(() => sent('2026-12-03').length === 1 && sent('2026-12-04').length >= 1);
+    for (const date of ['2026-12-03', '2026-12-04']) {
+      const { body } = sent(date).at(-1);
+      assert.equal(body.finished, true);
+      assert.equal(body.started_at, `${date}T17:00:00.000Z`);
+      assert.equal(body.cardio_log.cardio1.minutes, 20);
+      assert.deepEqual([body.slots['1'].swapped_to, body.slots['1'].planned_sets, body.slots.CD.status], [1, 4, 'skipped']);
+    }
+    assert.equal(sent('2026-12-02').length, 0); // nothing done that day
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.waitForSelector('.hr-exrow');
+    await page.waitForTimeout(500);
+    assert.equal(sent('2026-12-03').length, 1); // once
+    assert.deepEqual(await stored('2026-12-03'), oldDay('2026-12-03')); // the phone's copy is untouched
+    assert.deepEqual(errors, []);
   });
+}
+
+test('a refused or unreadable old day never blocks the app: it opens, says so, keeps the day and tries again', async () => {
+  const { page, errors, sent, until, seed, stored } = await realPhone({ refuse: ['2026-12-02'] });
+  const odd = { date: '2026-12-01', order: 5, slots: { 1: null }, finished: true };
+  await seed([oldDay('2026-12-02'), oldDay('2026-12-03'), odd]);
+  await page.goto(`${BASE}/#/`);
+  await page.waitForSelector('.hr-exrow');
+  await page.getByText('Sync problem · kept on this phone').waitFor();
+  await until(() => sent('2026-12-03').length === 1); // the good one still goes
+  assert.deepEqual(await stored('2026-12-02'), oldDay('2026-12-02'));
+  assert.deepEqual(await stored('2026-12-01'), odd);
   await page.reload();
-  await until(() => sent('2026-11-24').length === 1);
-  assert.equal(sent('2026-11-24')[0].body.finished, true);
-  await page.reload();
-  await page.waitForSelector('.app__bar');
-  await page.waitForTimeout(500);
-  assert.equal(sent('2026-11-24').length, 1);
-  assert.equal(sent('2026-11-25').length, 0);
+  await until(() => sent('2026-12-02').length === 2);
+  assert.equal(sent('2026-12-03').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a screen that cannot be drawn shows a message and the menu, not a blank page', async () => {
+  const { page, errors } = await realPhone({ broken: true });
+  await page.goto(`${BASE}/#/`);
+  await page.getByRole('heading', { name: "This screen couldn't open" }).waitFor();
+  await page.getByRole('link', { name: 'Library' }).click();
+  await page.getByRole('heading', { name: 'Exercise library' }).waitFor();
   assert.deepEqual(errors, []);
 });

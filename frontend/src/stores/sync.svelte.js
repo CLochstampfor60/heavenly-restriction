@@ -6,7 +6,9 @@ import { isDemo } from '../mode.js';
 
 // pending: changes waiting for the server; pendingSets: how many of them are logged sets.
 // authRequired: the server answered 401, so the queue is paused until you sign in.
-export const sync = $state({ pending: 0, pendingSets: 0, offline: false, authRequired: false });
+// failed: changes this run could not queue, or that the server refused. They are still in this phone's
+// own copy of the day; sign-out (which wipes it) counts them as waiting.
+export const sync = $state({ pending: 0, pendingSets: 0, offline: false, authRequired: false, failed: 0 });
 
 async function recount() {
   try {
@@ -84,6 +86,7 @@ async function write(entry) {
     await db.outbox.add(entry);
   } catch (error) {
     console.warn('Could not queue a change for the server.', error);
+    sync.failed += 1;
   }
   await recount();
   flush();
@@ -100,11 +103,11 @@ export function flush() {
 
 // Forces a sync now (Finish workout) and reports what is still waiting.
 export async function syncNow() {
-  if (isDemo()) return { total: 0, sets: 0, offline: false };
+  if (isDemo()) return { total: 0, sets: 0, offline: false, failed: 0 };
   await queued;
   await flush();
   await flush(); // anything queued while the first run was finishing
-  return { total: sync.pending, sets: sync.pendingSets, offline: sync.offline };
+  return { total: sync.pending, sets: sync.pendingSets, offline: sync.offline, failed: sync.failed };
 }
 
 async function drain() {
@@ -116,7 +119,11 @@ async function drain() {
         const reply = await api(entry.method, entry.path, entry.body);
         sync.offline = false;
         sync.authRequired = false;
-        handlers[entry.kind]?.(reply, entry);
+        try {
+          handlers[entry.kind]?.(reply, entry);
+        } catch (error) {
+          console.warn('The change was saved, but its reply could not be used.', error);
+        }
       } catch (error) {
         const status = error instanceof HttpError ? error.status : null;
         const what = outboxDisposition(status);
@@ -124,6 +131,7 @@ async function drain() {
         if (what === 'auth') sync.authRequired = true;
         if (what !== 'drop') break; // keep it; send again after sign-in or when back online
         console.warn('The server refused a change; dropping it.', entry, error);
+        sync.failed += 1;
       }
       await db.outbox.delete(entry.seq);
     }

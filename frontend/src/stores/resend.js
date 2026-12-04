@@ -1,24 +1,39 @@
 // Versions 0.6.0 to 0.6.2 failed to queue a day's state (statuses, swaps, cardio, times, Finish) for
-// the server; only its sets got through. This phone still has each day, so it sends them again, once.
-import { db } from '../db.js';
+// the server; only its sets got through. The days still on this phone are sent again. Runs after the
+// app is on screen and never throws. A day counts as sent only when the server confirms it; until
+// then it is tried again at every start. Nothing here changes or deletes the phone's copy of a day.
+import { dateKey, db } from '../db.js';
 import { missedState } from '../logic.js';
 import { isDemo } from '../mode.js';
-import { enqueue } from './sync.svelte.js';
+import { enqueue, onResult, sync } from './sync.svelte.js';
+import { todayState } from './workout.svelte.js';
 
-const KEY = 'stateResent';
+const FIRST = '2026-11-23';
+const LAST = '2026-12-04';
+const key = (date) => `resent/${date}`;
+
+onResult('state', (_reply, entry) => {
+  if (entry.resend) db.prefs.put({ key: key(entry.resend), value: true }).catch(() => {});
+});
 
 export async function resendMissedDays() {
   if (isDemo()) return;
   try {
-    if (await db.prefs.get(KEY)) return;
-    for (const row of await db.sessions.where('date').aboveOrEqual('2026-11-23').toArray()) {
-      const body = missedState(row);
-      if (body) {
-        await enqueue({ kind: 'state', method: 'PUT', path: `/api/sessions/${row.date}`, body, coalesce: `state/${row.date}` });
+    const today = dateKey();
+    for (const row of await db.sessions.where('date').between(FIRST, LAST, true, true).toArray()) {
+      if (await db.prefs.get(key(row.date))) continue;
+      try {
+        const body = row.date === today ? todayState() : missedState(row);
+        if (!body) continue;
+        const coalesce = `state/${row.date}`;
+        await enqueue({ kind: 'state', method: 'PUT', path: `/api/sessions/${row.date}`, body, coalesce, resend: row.date });
+      } catch (error) {
+        console.warn('Could not send an earlier day again; it stays on this phone.', error);
+        sync.failed += 1;
       }
     }
-    await db.prefs.put({ key: KEY, value: true });
   } catch (error) {
-    console.warn('Could not send earlier days again; trying at the next start.', error);
+    console.warn('Could not read the earlier days; trying at the next start.', error);
+    sync.failed += 1;
   }
 }

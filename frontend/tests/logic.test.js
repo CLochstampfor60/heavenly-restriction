@@ -17,6 +17,7 @@ import {
   circuitPhases,
   groupOf,
   isAddedId,
+  keepBlocksTogether,
   missedState,
   nextAddedId,
   placeAdded,
@@ -120,6 +121,7 @@ test('save indicator: saved, waiting, offline', () => {
   assert.deepEqual(saveStatus({ total: 0, offline: true }), { state: 'saved', text: 'Saved' });
   assert.deepEqual(saveStatus({ total: 3, offline: false }), { state: 'waiting', text: '3 waiting to save' });
   assert.equal(saveStatus({ total: 1, offline: true }).text, 'Offline · 1 waiting to save');
+  assert.equal(saveStatus({ total: 0, offline: false, failed: 1 }).state, 'failed');
 });
 
 test('finish message after a forced sync', () => {
@@ -503,4 +505,20 @@ test('a day saved on the phone becomes the server state; an untouched day is not
   assert.deepEqual(body.slots['1'], { status: 'done', swapped_to: null, done_as: 7, later: false, planned_sets: 4 });
   assert.equal(body.finished, true);
   assert.equal(missedState({ slots: { 1: { status: 'todo' } }, cardio: { cardio1: 'todo' }, finished: false }), null);
+});
+
+test('blocks stay in one piece when a saved workout meets a changed program', () => {
+  const row = (id, block, later = false) => ({ id, block, later });
+  const ids = (rows) => keepBlocksTogether(rows).map((r) => r.id);
+  const saved = [row('WU', 'warmup'), row('1', 'main'), row('2', 'main', true), row('CD', 'cooldown'), row('WU.2', 'warmup')];
+  assert.deepEqual(ids(saved), ['WU', 'WU.2', '1', 'CD', '2']);
+  assert.deepEqual(ids([row('3', 'main'), row('1', 'main'), row('C1', 'core')]), ['3', '1', 'C1']); // own order kept
+});
+
+test("a resent day leaves out another workout's untouched slots", () => {
+  const slots = { 1: { status: 'done' }, 'T-1': { status: 'todo' }, 'D2-1': { status: 'done' } };
+  const body = missedState({ slots, order: ['1', 'T-1', 'D2-1'], cardio: { cardio1: 'todo', 'D2-cardio1': 'todo' } });
+  assert.deepEqual(body.order, ['1', 'D2-1']);
+  assert.deepEqual(Object.keys(body.slots), ['1', 'D2-1']);
+  assert.deepEqual(body.cardio, { cardio1: 'todo' });
 });

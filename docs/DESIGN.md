@@ -43,6 +43,8 @@ The visual reference is the "Heavenly Restriction — App Screens" design canvas
 - **Menu** (the `more` button, top right): a sheet with Settings and **Switch today's workout**: every program day ("Wednesday", its name, "planned today" on the day's own, a check on the one shown) and Travel. One tap switches, today only, with no dialog. The title then reads "Wednesday's workout · switched" with the day's name under it. Every workout of the day keeps its own state, so switching back shows everything already logged; the calendar judges the day by the workout used. Works offline once the app has been opened that day with a connection.
 - **Add exercise** (secondary button at the end of the lifting list, before cardio): opens a sheet with the library (search, then regions; excluded ones and those already in today's list are left out). The pick joins today only, under "Added today", with as many sets as last time (3 the first time), and is logged and synced like any other. While nothing is logged on it, its row and its page have Remove instead of Swap. It counts in "N of M done", but a day never shows as partial because of it.
 
+- **Never a blank page:** a screen that cannot be drawn is replaced by "This screen couldn't open", with Try again, Settings and the menu. Starting the app never waits for a sync, and the saved label reads "Sync problem · kept on this phone" when a change could not be queued or was refused.
+
 ### 2. Set logging: the exercise pager (`Main.dc.html` for one page)
 Set logging is a pager, one page per item of today in Today's order (Later order respected): warm-up, main lifts, core, forearm block, cardio (after the forearm block), cool-down. Moving between pages changes nothing: leaving a page never starts, pauses or skips anything.
 

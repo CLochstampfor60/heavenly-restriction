@@ -71,11 +71,12 @@ export async function enrollToken(code) {
 // them. Then end the server session, wipe this phone's copy, and start over.
 export async function signOut({ discardUnsynced = false } = {}) {
   const left = await syncNow();
-  if (!canWipe(left.total) && !discardUnsynced) return { signedOut: false, waiting: left.total };
+  const waiting = left.total + left.failed;
+  if (!canWipe(waiting) && !discardUnsynced) return { signedOut: false, waiting };
   try {
     await post('/api/auth/logout');
   } catch (error) {
-    if (!discardUnsynced) return { signedOut: false, waiting: left.total, error: explain(error) };
+    if (!discardUnsynced) return { signedOut: false, waiting, error: explain(error) };
   }
   await wipeLocalData();
   location.hash = '#/';

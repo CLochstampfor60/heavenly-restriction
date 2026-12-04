@@ -1,5 +1,6 @@
 <script>
   import AddSheet from './components/AddSheet.svelte';
+  import ScreenProblem from './components/ScreenProblem.svelte';
   import SwapSheet from './components/SwapSheet.svelte';
   import { route } from './router.svelte.js';
   import ExerciseCard from './screens/ExerciseCard.svelte';
@@ -31,32 +32,35 @@
       <button class="hr-btn hr-btn--secondary hr-btn--compact" onclick={applyUpdate}>Reload</button>
     </div>
   {/if}
-  {#if route.path === '/login'}
-    <Login />
-  {:else if onPage}
-    <Pager id={logId} />
-  {:else if exerciseId}
-    {#key exerciseId}
-      {#await ensureExercise(exerciseId)}
-        <div class="app__scroll"><p class="small muted empty-note">Loading…</p></div>
-      {:then ex}
-        {#if ex}<ExerciseCard id={exerciseId} />{:else}<Today />{/if}
-      {:catch}
-        <div class="app__scroll">
-          <p class="small muted empty-note">Can't load this exercise without a connection.</p>
-          <a class="hr-btn hr-btn--secondary" href="#/library">Back to the library</a>
-        </div>
-      {/await}
-    {/key}
-  {:else if route.path === '/library'}
-    <Library />
-  {:else if route.path === '/settings'}
-    <Settings />
-  {:else if route.path === '/progress'}
-    <Progress />
-  {:else}
-    <Today />
-  {/if}
-  <SwapSheet />
-<AddSheet />
+  <svelte:boundary onerror={(error) => console.error('A screen could not be drawn.', error)}>
+    {#if route.path === '/login'}
+      <Login />
+    {:else if onPage}
+      <Pager id={logId} />
+    {:else if exerciseId}
+      {#key exerciseId}
+        {#await ensureExercise(exerciseId)}
+          <div class="app__scroll"><p class="small muted empty-note">Loading…</p></div>
+        {:then ex}
+          {#if ex}<ExerciseCard id={exerciseId} />{:else}<Today />{/if}
+        {:catch}
+          <div class="app__scroll">
+            <p class="small muted empty-note">Can't load this exercise without a connection.</p>
+            <a class="hr-btn hr-btn--secondary" href="#/library">Back to the library</a>
+          </div>
+        {/await}
+      {/key}
+    {:else if route.path === '/library'}
+      <Library />
+    {:else if route.path === '/settings'}
+      <Settings />
+    {:else if route.path === '/progress'}
+      <Progress />
+    {:else}
+      <Today />
+    {/if}
+    <SwapSheet />
+    <AddSheet />
+    {#snippet failed(_error, reset)}<ScreenProblem {reset} />{/snippet}
+  </svelte:boundary>
 </div>

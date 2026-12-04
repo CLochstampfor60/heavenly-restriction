@@ -7,6 +7,16 @@ change how things work.
 
 ## [Unreleased]
 
+### Changed
+- A screen that cannot be drawn shows a message with the menu instead of a blank page. Today says "Sync
+  problem" when a change did not reach the server, and signing out is refused until it has.
+
+### Fixed
+- Today opened as a blank page after the update to 0.7.0 when the day's workout was saved before the
+  program changed (a new warm-up item). Nothing on the phone was lost.
+- A failed sync can never keep the app from opening. Earlier days are sent after the app is on screen,
+  count as sent only once the server confirms them, and are tried again at the next start if not.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

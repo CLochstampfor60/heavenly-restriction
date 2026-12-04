@@ -15,6 +15,8 @@ import {
   isAddedId,
   isLogged,
   isTravelId,
+  keepBlocksTogether,
+  missedState,
   nextAddedId,
   nextSetIndex,
   nextStation,
@@ -483,6 +485,11 @@ export async function loadToday() {
   });
 }
 
+// Today's state as it is now, for resend.js; null when nothing was done yet.
+export function todayState() {
+  return source.status === 'ready' && missedState(sessionRow()) ? serverState() : null;
+}
+
 // Clears today's session from this device and starts over.
 export async function resetToday() {
   await db.transaction('rw', db.sessions, db.sets, db.stops, async () => {
@@ -578,7 +585,9 @@ export function order() {
     return { id, short: slot.plan.short || slot.plan.added, begun: slot.status !== 'todo' || slot.doneAs != null };
   });
   const ids = visibleIds(rows, { group: planGroup(), short: day.short });
-  return placeAdded(ids.map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })));
+  return placeAdded(
+    keepBlocksTogether(ids.map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later }))),
+  );
 }
 
 // The shown workout's cardio; the travel routine has none.

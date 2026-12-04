@@ -80,8 +80,10 @@ export function statusAfterLog(sets) {
 
 // Null when nothing was done that day: an untouched copy must not overwrite anything.
 export function missedState(row) {
-  const slots = Object.entries(row.slots ?? {});
-  const cardio = row.cardio ?? {};
+  // Another workout's slots (travel, another day) only when used.
+  const mine = ([id, x]) => groupOf(id) === '' || (x.status ?? x) !== 'todo' || x.doneAs != null;
+  const slots = Object.entries(row.slots ?? {}).filter(mine);
+  const cardio = Object.fromEntries(Object.entries(row.cardio ?? {}).filter(mine));
   const used =
     row.finished || row.startedAt || slots.some(([, s]) => s.status !== 'todo') || Object.values(cardio).some((c) => c !== 'todo');
   if (!used) return null;
@@ -93,7 +95,7 @@ export function missedState(row) {
     rest_timer: row.restToday ?? null,
     started_at: row.startedAt ?? null,
     finished_at: row.finishedAt ?? null,
-    order: row.order ?? [],
+    order: (row.order ?? []).filter((id) => slots.some(([key]) => key === id)),
     slots: Object.fromEntries(
       slots.map(([id, s]) => [
         id,
@@ -114,6 +116,15 @@ export function isAddedId(id) {
 export function nextAddedId(ids, travel = false) {
   const used = ids.filter(isAddedId).map((id) => Number(String(id).split('-').at(-1)));
   return `${travel ? 'T-' : ''}A-${Math.max(0, ...used) + 1}`;
+}
+
+// Every block in one piece, in the order the blocks first appear; anything moved to Later last. A
+// workout saved before the program changed can have a new warm-up item after the cool-down, and
+// Today cannot show a block twice. `rows`: [{ id, block, later }] in order; returns the rows.
+export function keepBlocksTogether(rows) {
+  const blocks = new Map();
+  for (const r of rows.filter((x) => !x.later)) blocks.set(r.block, [...(blocks.get(r.block) ?? []), r]);
+  return [...blocks.values()].flat().concat(rows.filter((x) => x.later));
 }
 
 // Added exercises go at the end of the lifting list: before the cool-down and anything moved to
@@ -277,7 +288,8 @@ function plural(n, word) {
 }
 
 // The small indicator on Today and Set logging.
-export function saveStatus({ total, offline }) {
+export function saveStatus({ total, offline, failed = 0 }) {
+  if (failed) return { state: 'failed', text: 'Sync problem · kept on this phone' };
   if (!total) return { state: 'saved', text: 'Saved' };
   return { state: offline ? 'offline' : 'waiting', text: `${offline ? 'Offline · ' : ''}${total} waiting to save` };
 }
