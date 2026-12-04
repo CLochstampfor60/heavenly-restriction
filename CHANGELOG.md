@@ -15,6 +15,10 @@ change how things work.
   off, with or without a signal. Rounds are logged like sets, one movement can change exercise every
   round, and a Next button goes round the circuit. Short on time keeps only the key movements.
 
+### Changed
+- The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from
+  a locked screen or another app.
+
 ### Fixed
 - The theme and accent no longer go back to the old ones when the app is closed within about a minute
   of changing them. The browser was still holding the change in memory; it is now saved at once.

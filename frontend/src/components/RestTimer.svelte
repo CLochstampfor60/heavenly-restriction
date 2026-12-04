@@ -1,14 +1,12 @@
 <script>
+  import { ticker } from '../ticker.js';
   import { addRest, clock, rest, restLeft, skipRest } from '../stores/workout.svelte.js';
 
   const RING = 2 * Math.PI * 13;
 
   $effect(() => {
     if (!rest.running) return;
-    const tick = setInterval(() => {
-      rest.now = Date.now();
-    }, 250);
-    return () => clearInterval(tick);
+    return ticker(() => (rest.now = Date.now()));
   });
 
   const left = $derived(restLeft());
@@ -41,9 +39,9 @@
     ></circle>
   </svg>
   <span class="hr-timer__grow">
-    <span class="hr-timer__time">{clock(left)}</span>
-    <span class="hr-timer__label">{done ? 'Rest done · go' : `Rest · ${clock(rest.total)}`}</span>
+    <span class="hr-timer__time">{done ? 'Rest done' : clock(left)}</span>
+    <span class="hr-timer__label">{done ? `${clock(rest.total)} rested` : `Rest · ${clock(rest.total)}`}</span>
   </span>
   <button class="hr-btn hr-btn--ghost hr-btn--compact timer-btn" aria-label="Add 15 seconds" onclick={() => addRest(15)}>+15 s</button>
-  <button class="hr-btn hr-btn--ghost hr-btn--compact timer-btn" onclick={skipRest}>Skip</button>
+  <button class="hr-btn hr-btn--ghost hr-btn--compact timer-btn" onclick={skipRest}>{done ? 'Close' : 'Skip'}</button>
 </div>

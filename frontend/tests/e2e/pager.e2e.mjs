@@ -964,6 +964,41 @@ test('Settings > About shows the version and the build commit', async () => {
   assert.deepEqual(errors, []);
 });
 
+// ---------- Rest timer, from the clock ----------
+
+test('the rest countdown and its ring move every second, and are right after the phone was locked', async () => {
+  const { page, errors } = await phone({ prefs: (p) => p.clock.install() });
+  await page.getByRole('button', { name: /^Continue: Lat Pulldown/ }).click();
+  const here = visible(page);
+  const logButton = here.getByRole('button', { name: /^Log set/ }).last();
+  await logButton.click();
+  const time = here.locator('.hr-timer__time');
+  const ring = () => here.locator('.hr-timer .hr-prog').evaluate((c) => Number(c.getAttribute('stroke-dashoffset')));
+  await page.clock.runFor(300);
+  const seen = [];
+  const rings = [];
+  for (let k = 0; k < 4; k++) {
+    seen.push(await time.innerText());
+    rings.push(await ring());
+    await page.clock.runFor(1000);
+  }
+  const seconds = seen.map((t) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]));
+  for (let k = 1; k < 4; k++) {
+    assert.equal(seconds[k], seconds[k - 1] - 1);
+    assert.ok(rings[k] > rings[k - 1]);
+  }
+  // Locked for 40 s: no tick runs, the clock moves on.
+  await page.clock.fastForward(40_000);
+  const left = (await time.innerText()).split(':').map(Number);
+  assert.ok(Math.abs(left[0] * 60 + left[1] - (seconds[3] - 41)) <= 1);
+  await page.clock.fastForward(10 * 60_000);
+  assert.equal(await time.innerText(), 'Rest done');
+  await here.getByRole('timer', { name: 'Rest done' }).waitFor();
+  await here.getByRole('button', { name: 'Close' }).click();
+  assert.equal(await here.locator('.hr-timer').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 // ---------- Appearance ----------
 
 const look = (page) => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.accent]);
