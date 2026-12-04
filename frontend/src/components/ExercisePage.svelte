@@ -1,6 +1,7 @@
 <script>
   // One exercise's page in the pager: header, pinned note, set rows, and the logging bar.
   import Icon from './Icon.svelte';
+  import IntervalTimer from './IntervalTimer.svelte';
   import RestTimer from './RestTimer.svelte';
   import SaveStatus from './SaveStatus.svelte';
   import Sheet from './Sheet.svelte';
@@ -12,11 +13,13 @@
     addSet,
     blockLabel,
     canRemoveSet,
+    circuit,
     clock,
     day,
     exerciseFor,
     finishSlot,
     fmt,
+    intervalRunning,
     loggedCount,
     logSet,
     measureFor,
@@ -36,11 +39,13 @@
     stopSlot,
     targetFor,
     targetText,
+    toggleInterval,
     toggleRestToday,
     ui,
     undoSet,
     undoStop,
   } from '../stores/workout.svelte.js';
+  import { prefs } from '../stores/prefs.svelte.js';
 
   let { slotId, current } = $props();
 
@@ -62,6 +67,7 @@
   const word = $derived(setWord(slot));
   const spins = $derived(rotates(slot));
   const next = $derived(word === 'round' ? stationAfter(slotId) : null);
+  const timing = $derived(word === 'round' && prefs.interval);
   const planned = $derived(plannedSets(slot));
   const extra = $derived(active >= planned);
   const lastLogged = $derived(slot.sets.findLastIndex((s) => s.status === 'done' || s.status === 'pr'));
@@ -110,6 +116,11 @@
     n = null;
     rir = null;
     rirOpen = false;
+    // With the interval timer running there is no time to look for the next movement.
+    if (timing && intervalRunning()) {
+      const to = stationAfter(slotId);
+      if (to) replace(`/log/${to.id}`);
+    }
   }
 
   function openStop() {
@@ -149,6 +160,17 @@
       >
         <Icon name="timer" />Timer {restOn ? 'on' : 'off'}
       </button>
+      {#if word === 'round' && circuit()}
+        <button
+          class="hr-btn hr-btn--compact exh-action"
+          class:hr-btn--secondary={timing}
+          class:hr-btn--ghost={!timing}
+          aria-label="Interval timer, {circuit().work_s} seconds work, {circuit().rest_s} seconds rest, {timing ? 'on' : 'off'}"
+          onclick={toggleInterval}
+        >
+          <Icon name="timer" />{circuit().work_s}/{circuit().rest_s} {timing ? 'on' : 'off'}
+        </button>
+      {/if}
     </div>
     <SaveStatus />
     <div class="exh-meta-row page-status">
@@ -291,6 +313,9 @@
 </div>
 
 <div class="app__bar app__bar--log">
+  {#if current && timing}
+    <IntervalTimer {slotId} />
+  {/if}
   {#if current && rest.running}
     <RestTimer />
   {/if}

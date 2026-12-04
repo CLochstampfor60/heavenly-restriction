@@ -14,6 +14,8 @@ import {
   outboxDisposition,
   pageList,
   axisDomain,
+  circuitPhases,
+  phaseAt,
   isTravelId,
   nextStation,
   roundOf,
@@ -433,4 +435,35 @@ test('travel: next movement is the one with the fewest rounds, in circuit order'
   assert.equal(nextStation(rows(1, 0, 1), 'T-3'), 'T-2'); // one was passed over
   assert.equal(nextStation(rows(3, 2, 3), 'T-3'), 'T-2');
   assert.equal(nextStation(rows(3, 3, 3), 'T-3'), null);
+});
+
+test('interval timer: work, rest, a longer rest between rounds, none at the end', () => {
+  const phases = circuitPhases({ stations: ['a', 'b'], from: 'a', rounds: 2, work_s: 40, rest_s: 20, round_rest_s: 60 });
+  assert.deepEqual(
+    phases.map((p) => [p.kind, p.station, p.round, p.end]),
+    [
+      ['ready', 'a', 1, 5],
+      ['work', 'a', 1, 45],
+      ['rest', 'b', 1, 65],
+      ['work', 'b', 1, 105],
+      ['round', 'a', 2, 165],
+      ['work', 'a', 2, 205],
+      ['rest', 'b', 2, 225],
+      ['work', 'b', 2, 265],
+    ],
+  );
+});
+
+test('interval timer: starts at any movement and round, and is read from the clock', () => {
+  const phases = circuitPhases({ stations: ['a', 'b', 'c'], from: 'b', round: 3, rounds: 3, work_s: 40, rest_s: 20, round_rest_s: 60 });
+  assert.deepEqual(phases.filter((p) => p.kind === 'work').map((p) => p.station + p.round), ['b3', 'c3']);
+  const at = (s) => {
+    const { phase, left } = phaseAt(phases, s * 1000);
+    return phase ? [phase.kind, left] : null;
+  };
+  assert.deepEqual(at(0), ['ready', 5]);
+  assert.deepEqual(at(5), ['work', 40]);
+  assert.deepEqual(at(44.2), ['work', 1]);
+  assert.deepEqual(at(50), ['rest', 15]);
+  assert.equal(at(1000), null); // long after the end
 });

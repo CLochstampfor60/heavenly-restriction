@@ -10,7 +10,8 @@ import { api, enqueue } from './sync.svelte.js';
 //                set is logged)
 //   defaultRest: seconds, when the program gives no rest; 15 s steps
 //   travel:      Today shows the travel routine until this is switched off
-export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false });
+//   interval:    the travel circuit's interval timer is shown; this phone only, never sent
+export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false, interval: false });
 export const REST_MIN = 15;
 export const REST_MAX = 600;
 
@@ -75,6 +76,11 @@ export function setRestMode(mode) {
 export function setTravel(on) {
   prefs.travel = on;
   send();
+}
+
+export function setIntervalShown(on) {
+  prefs.interval = on;
+  cache();
 }
 
 export function setDefaultRest(seconds) {

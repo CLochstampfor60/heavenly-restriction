@@ -14,6 +14,9 @@ change how things work.
 - Today has a Travel switch: one tap swaps the gym workout for the travel routine until you switch it
   off, with or without a signal. Rounds are logged like sets, one movement can change exercise every
   round, and a Next button goes round the circuit. Short on time keeps only the key movements.
+- An optional interval timer for the travel circuit (40 s work, 20 s rest, with a longer rest between
+  rounds), separate from the rest timer. It shows the movement and round, can be paused, and is right
+  after the phone was locked. While it runs, logging a round opens the next movement.
 
 ### Changed
 - The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from

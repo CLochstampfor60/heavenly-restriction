@@ -108,6 +108,43 @@ export function nextStation(rows, from) {
   return turn.find((r) => r.logged === least).id;
 }
 
+// ---------- Interval timer (travel circuit) ----------
+
+// The whole circuit as phases: a short "ready", then work and rest for each movement, with the
+// longer rest between rounds and none after the last movement. Starts at `from` in round `round`.
+// A phase's station and round are what it leads to: the movement being done, or the next one.
+export function circuitPhases({ stations, from, round = 1, rounds, work_s, rest_s, round_rest_s, ready_s = 5 }) {
+  const at = Math.max(0, stations.indexOf(from));
+  const turns = [];
+  for (let r = round; r <= Math.max(rounds, round); r++) {
+    stations.forEach((station, k) => {
+      if (r > round || k >= at) turns.push({ station, round: r });
+    });
+  }
+  const out = [];
+  let end = 0;
+  const add = (kind, turn, seconds) => {
+    end += seconds;
+    out.push({ kind, ...turn, seconds, end });
+  };
+  turns.forEach((turn, k) => {
+    if (k === 0) add('ready', turn, ready_s);
+    else if (turn.round !== turns[k - 1].round) add('round', turn, round_rest_s);
+    else add('rest', turn, rest_s);
+    add('work', turn, work_s);
+  });
+  return out;
+}
+
+// Where the timer is `ms` after it started: { phase, index, left } (whole seconds left). Past the
+// end, phase is null.
+export function phaseAt(phases, ms) {
+  const index = phases.findIndex((p) => ms < p.end * 1000);
+  if (index === -1) return { phase: null, index: phases.length, left: 0 };
+  const phase = phases[index];
+  return { phase, index, left: Math.min(phase.seconds, Math.ceil(phase.end - ms / 1000)) };
+}
+
 // ---------- Exercise pager ----------
 
 // The pager's pages in Today's order: each slot of day.order, with the cardio entries placed

@@ -1148,3 +1148,55 @@ test('Travel screens fit 360 px with no sideways scroll, in both themes', async 
   assert.ok(await fits(), 'the rotating page');
   assert.deepEqual(errors, []);
 });
+
+test('Interval timer: off by default, ticks, is right after a locked screen and a reload, and pauses', async () => {
+  const { context, page, errors } = await phone({ prefs: (p) => p.clock.install() });
+  await travelSwitch(page).click();
+  await openMove(page, 'Backpack Row');
+  const here = visible(page);
+  const pill = here.locator('.interval');
+  assert.equal(await pill.count(), 0);
+  await here.getByRole('button', { name: /^Interval timer, 40 seconds work, 20 seconds rest, off/ }).click();
+  await here.getByRole('button', { name: 'Start the interval timer' }).click();
+  await page.clock.runFor(300);
+  await pill.getByText('Get ready · round 1').waitFor();
+  await page.clock.runFor(5000);
+  await pill.getByText('Work · round 1').waitFor();
+  const secs = async () => {
+    const [m, s] = (await pill.locator('.hr-timer__time').innerText()).split(':').map(Number);
+    return m * 60 + s;
+  };
+  const before = await secs();
+  await page.clock.runFor(1000);
+  assert.equal(await secs(), before - 1);
+  // The screen is locked for 70 s: 40 work + 20 rest, then well into the second movement.
+  await page.clock.fastForward(70_000);
+  await pill.getByText('Now: Bench Push-up').waitFor();
+  const left = await secs();
+  assert.ok(left >= 25 && left <= 31, `${left}`);
+  await here.getByRole('button', { name: 'Pause the interval timer' }).click();
+  await page.clock.fastForward(60_000);
+  assert.ok(Math.abs((await secs()) - left) <= 1);
+  await here.getByRole('button', { name: 'Resume the interval timer' }).click();
+  await page.clock.runFor(1000);
+  assert.ok((await secs()) < left);
+  await context.setOffline(false);
+  await page.reload();
+  await visible(page).locator('.interval').getByText(/Bench Push-up/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Interval timer: logging goes on to the next movement and starts no rest countdown', async () => {
+  const { page, errors } = await phone();
+  await travelSwitch(page).click();
+  await openMove(page, 'Backpack Row');
+  await visible(page).getByRole('button', { name: /^Interval timer,/ }).click();
+  await visible(page).getByRole('button', { name: 'Start the interval timer' }).click();
+  await visible(page).getByRole('button', { name: 'Log round 1', exact: true }).click();
+  await visible(page).getByRole('heading', { name: 'Bench Push-up' }).waitFor();
+  assert.equal(await visible(page).locator('.hr-timer').count(), 1); // the interval timer only
+  await visible(page).getByRole('button', { name: 'End the interval timer' }).click();
+  await visible(page).getByRole('button', { name: 'Log round 1', exact: true }).click();
+  await visible(page).getByText('Rest · 0:20').waitFor(); // and the rest timer is back
+  assert.deepEqual(errors, []);
+});

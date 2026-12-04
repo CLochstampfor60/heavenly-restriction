@@ -7,6 +7,7 @@ import { DEMO_SESSION, GEAR } from '../fixtures/demo.js';
 import {
   canRemoveSet,
   cardioDefaults,
+  circuitPhases,
   dedupeSwapGroups,
   firstUnfinished,
   fitSets,
@@ -26,7 +27,7 @@ import {
   visibleIds,
 } from '../logic.js';
 import { e1rm, isPr } from '../prs.js';
-import { prefs, setTravel } from './prefs.svelte.js';
+import { prefs, setIntervalShown, setTravel } from './prefs.svelte.js';
 import {
   BLOCKS,
   CATALOG,
@@ -64,6 +65,8 @@ export const day = $state({
   finishedAt: null,
 });
 export const rest = $state({ running: false, endsAt: 0, total: 0, now: Date.now(), buzzed: false });
+// The travel circuit's interval timer: when it started and was paused (ms), and its phases.
+export const interval = $state({ startedAt: null, pausedAt: null, phases: [], now: Date.now() });
 export const ui = $state({ swapFor: null, banner: null });
 
 function blankDay() {
@@ -147,6 +150,7 @@ function sessionRow() {
       ]),
     ),
     rest: { running: rest.running, endsAt: rest.endsAt, total: rest.total },
+    interval: { startedAt: interval.startedAt, pausedAt: interval.pausedAt, phases: interval.phases },
   });
 }
 
@@ -277,6 +281,7 @@ function restore(session, sets, stops) {
       slot.sets = slot.sets.map((set) => (set.status === 'todo' ? { status: 'skipped' } : set));
     }
   }
+  if (session.interval?.startedAt) Object.assign(interval, session.interval, { now: Date.now() });
   if (session.rest?.running && restMode() !== 'off') {
     Object.assign(rest, session.rest, { now: Date.now(), buzzed: session.rest.endsAt <= Date.now() });
   }
@@ -420,6 +425,7 @@ export function hasTravel() {
 export function toggleTravel() {
   setTravel(!prefs.travel);
   skipRest();
+  endInterval();
 }
 
 export function toggleShort() {
@@ -800,6 +806,7 @@ function endOpen() {
     slot.status = 'done';
   }
   skipRest();
+  endInterval();
 }
 
 // Finish, then push everything to the server now and report what is still waiting.
@@ -874,7 +881,8 @@ export function logSet(slotId, { w, r, s, rir }) {
   // exercise). After each exercise: only when this set completes the plan; any other set means
   // the rest is over.
   const finishedNow = slot.status === 'done' && !wasDone;
-  if (restMode() === 'set' || (restMode() === 'exercise' && finishedNow)) startRest(restFor(slot));
+  if (intervalRunning() && inCircuit(slot)) skipRest(); // the interval timer has the rests
+  else if (restMode() === 'set' || (restMode() === 'exercise' && finishedNow)) startRest(restFor(slot));
   else skipRest();
 }
 
@@ -1007,6 +1015,45 @@ export function undoStop(slotId) {
   day.finished = false;
   db.stops.delete(id).catch(warn);
   enqueue({ kind: 'unstop', method: 'DELETE', path: path(`/stops/${id}`) });
+}
+
+// ---------- Interval timer (travel circuit) ----------
+
+export function toggleInterval() {
+  setIntervalShown(!prefs.interval);
+  if (!prefs.interval) endInterval();
+}
+
+export function intervalRunning() {
+  return prefs.interval && interval.startedAt != null && interval.pausedAt == null;
+}
+
+// From this page's movement, in the round it is on, through the rest of the circuit.
+export function startInterval(slotId) {
+  skipRest();
+  interval.phases = circuitPhases({
+    ...circuit(),
+    stations: order().filter((id) => inCircuit(day.slots[id])),
+    from: slotId,
+    round: Math.min(activeIndex(day.slots[slotId]) + 1, circuit().rounds),
+  });
+  interval.pausedAt = null;
+  interval.startedAt = interval.now = Date.now();
+}
+
+// Pause, or go on from where it was paused.
+export function pauseInterval() {
+  if (interval.pausedAt == null) {
+    interval.pausedAt = Date.now();
+    return;
+  }
+  interval.startedAt += Date.now() - interval.pausedAt;
+  interval.now = Date.now();
+  interval.pausedAt = null;
+}
+
+export function endInterval() {
+  Object.assign(interval, { startedAt: null, pausedAt: null, phases: [] });
 }
 
 // ---------- Rest timer ----------

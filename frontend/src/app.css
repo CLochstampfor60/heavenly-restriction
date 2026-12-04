@@ -95,6 +95,11 @@ button.hr-toggle { width: 100%; color: var(--text); text-align: left; }
 /* A travel slot that changes exercise every round: the round's exercise above its values. */
 .hr-set.set-round { row-gap: 0; padding-top: var(--space-2); }
 .round-name { grid-column: 1 / -1; order: -1; margin-bottom: calc(-1 * var(--space-2)); }
+/* The interval timer adds a line with the movement; a long name is cut, never wrapped. */
+.interval { padding-top: var(--space-1); padding-bottom: var(--space-1); }
+.interval .hr-timer__grow { min-width: 0; }
+.interval__where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.interval__link { text-decoration: underline; text-underline-offset: 3px; }
 /* The circuit's next movement, one tap away. */
 .next-station { min-width: 0; }
 .next-station__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
