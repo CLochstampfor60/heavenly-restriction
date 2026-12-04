@@ -10,6 +10,10 @@ change how things work.
 ### Added
 - `server.ps1 doctor` fails if a workout arrived with its sets only, without statuses, cardio, times or Finish.
 
+### Changed
+- The app icon is larger on Android's splash screen: it now has its own artwork, without a background and
+  nearly filling the space. The home-screen icon is the same. Reinstall the app to see it.
+
 ### Fixed
 - "Saved" now means the server has every change. Anything you do (not only sets) counts as waiting from
   that moment until the server confirms it, also when the phone cannot store it for sending. Changes the

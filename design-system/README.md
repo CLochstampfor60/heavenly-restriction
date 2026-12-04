@@ -112,7 +112,7 @@ Progress charts follow the bundled chart method: one job per chart, color last, 
 - **The icon:** a short straight blade, point up, with a chain wrapped around the handle and trailing off to the right, and a four-pointed spark beside the tip. Blade and chain in `accent` green (#7fa889), the spark in `flash` red (#f55c70), on the dark `bg` (#0b0d0c). It is in the Brand asset group (`app-icon.svg`).
 - **Fixed colors.** The icon stays green and red whatever accent preset is chosen in Settings, and in both themes; app icons don't follow in-app themes.
 - **Full-bleed and maskable.** The SVG is 1024 × 1024 with the dark background filling the square; the artwork stays inside the central 80% circle (it reaches 76%), so Android's round and shaped launcher masks never cut it. Don't add rounded corners to the file; the launcher applies its own shape.
-- **Sizes** are generated from the one SVG: 192 and 512 (any and maskable), a 180 apple-touch-icon, and 32 and 16 favicons.
+- **Sizes** are generated from the one SVG (`npm run icons`): 192 and 512 maskable, a 180 apple-touch-icon, and 32 and 16 favicons as drawn; and 192 and 512 "any", without the background and with the artwork filling 90% of the canvas, so it isn't tiny on Android's splash screen. The manifest's background and theme colors are the dark `bg`.
 - **Origin.** Generated with an AI image tool from an original-design prompt, then redrawn by hand: exact token colors, centered for the safe zone, thickened strokes and a larger spark for small sizes. It is a generic blade and chain, not a copy of any anime weapon or character.
 - **Social preview.** The GitHub social preview card (1280 × 640) pairs the icon and name with two demo-data screenshots on the dark `bg`.
 

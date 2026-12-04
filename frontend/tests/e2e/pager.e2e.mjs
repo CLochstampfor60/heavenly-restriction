@@ -1647,3 +1647,44 @@ test('a refused change is kept, shown as a problem after a restart too, and trie
   await until(() => sent('2026-12-04').length > tries);
   assert.deepEqual(errors, []);
 });
+
+// ---------- App icon ----------
+
+test('icons: "any" is transparent and fills 90%, "maskable" is the padded one on the dark background; installable', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${BASE}/#/`);
+  const manifest = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
+  assert.deepEqual([manifest.background_color, manifest.theme_color], ['#0b0d0c', '#0b0d0c']);
+  for (const icon of manifest.icons) {
+    const got = await page.evaluate(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const n = img.naturalWidth;
+      const ctx = Object.assign(document.createElement('canvas'), { width: n, height: n }).getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const { data } = ctx.getImageData(0, 0, n, n);
+      let [x0, y0, x1, y1] = [n, n, 0, 0];
+      for (let i = 0; i < data.length; i += 4) {
+        const drawn = data[i + 3] > 8 && Math.max(data[i], data[i + 1], data[i + 2]) > 40;
+        if (!drawn) continue;
+        const [x, y] = [(i / 4) % n, Math.floor(i / 4 / n)];
+        [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x + 1), Math.max(y1, y + 1)];
+      }
+      return { n, corner: [...data.slice(0, 4)], fill: Math.max(x1 - x0, y1 - y0) / n };
+    }, icon.src);
+    assert.equal(`${got.n}x${got.n}`, icon.sizes);
+    if (icon.purpose === 'any') {
+      assert.equal(got.corner[3], 0, icon.src);
+      assert.ok(Math.abs(got.fill - 0.9) < 0.02, `${icon.src} fills ${got.fill}`);
+    } else {
+      assert.deepEqual(got.corner, [11, 13, 12, 255], icon.src);
+      assert.ok(got.fill < 0.8, `${icon.src} fills ${got.fill}`);
+    }
+  }
+  const cdp = await context.newCDPSession(page);
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors');
+  // A test browser's contexts are private windows; that is the only complaint allowed.
+  assert.deepEqual(installabilityErrors.filter((e) => e.errorId !== 'in-incognito'), []);
+});
