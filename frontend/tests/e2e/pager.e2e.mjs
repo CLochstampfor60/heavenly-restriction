@@ -169,7 +169,7 @@ test('Home and the back gesture return to Today from anywhere, keeping logged se
   await page.getByRole('dialog').waitFor();
   await page.getByRole('link', { name: 'Today' }).click();
   assert.equal(await hash(page), '#/');
-  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.getByRole('dialog').waitFor({ state: 'detached' }); // the hash changes first, then the page
   assert.match(await page.locator('.hr-exrow', { hasText: 'Lat Pulldown' }).innerText(), /3 of 4 sets/);
 
   // Back gesture (browser back) with the swap sheet open.
@@ -179,7 +179,7 @@ test('Home and the back gesture return to Today from anywhere, keeping logged se
   await page.getByRole('dialog').waitFor();
   await page.goBack();
   assert.equal(await hash(page), '#/');
-  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.getByRole('dialog').waitFor({ state: 'detached' }); // the hash changes first, then the page
   await context.close();
   assert.deepEqual(errors, []);
 });
