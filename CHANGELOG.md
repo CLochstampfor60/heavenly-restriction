@@ -25,6 +25,7 @@ change how things work.
   the library to today only. Its sets are prefilled from last time; remove it as long as nothing is logged.
 - Switch today's workout: the menu on Today lists every day of your program (and Travel). Pick one to do
   it today only; anything already logged stays. Settings is in the same menu. Needs a database migration.
+- The importer can split or relabel Done / Skip items from a private file, leaving the spreadsheet as it is.
 
 ### Changed
 - The rest timer says "Rest done" in large type at zero, and is redrawn the moment you come back from

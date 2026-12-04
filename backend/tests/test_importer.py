@@ -1,5 +1,6 @@
 """Importer tests. They use tests/fixtures/demo_program.xlsx: made-up data, same tab layout."""
 
+import json
 from pathlib import Path
 
 import openpyxl
@@ -203,3 +204,30 @@ def test_assisted_override_survives_reimport(db, imported) -> None:
     db.refresh(dips)
     assert dips.assisted is True  # still what the program says
     assert dips.assisted_override is False and dips.is_assisted is False
+
+
+def test_checklist_overrides_split_and_relabel(db, tmp_path) -> None:
+    _, parsed = importer.run(db, DEMO, None)
+    warmup, cooldown = (
+        next(s.display_name for s in parsed.days[0].slots if s.code == code)
+        for code in ("WU", "CD")
+    )
+    path = tmp_path / "overrides.json"
+    parts = [{"name": "Band Primer", "dose": "8 reps"}, {"name": "Hip Primer", "dose": "1 round"}]
+    rules = [
+        {"item": warmup, "into": parts},
+        {"item": cooldown, "into": [{"name": "Band Recovery", "dose": "10 reps", "note": "Slow."}]},
+        {"item": "Not there", "into": parts},
+    ]
+    path.write_text(json.dumps({"checklist": rules}), encoding="utf-8")
+    for _ in range(2):  # the same after importing again
+        _, parsed = importer.run(db, DEMO, None, path)
+        day = slots(db, "gym1")
+        assert (day["WU"].display_name, day["WU"].sets_text) == ("Band Primer", "8 reps")
+        assert (day["WU.2"].display_name, day["WU.2"].block) == ("Hip Primer", "warmup")
+        assert (day["CD"].display_name, day["CD"].sets_text) == ("Band Recovery", "10 reps")
+        assert not any(day[k].loggable for k in ("WU", "WU.2", "CD"))
+        assert day["WU.2"].position == 1
+        notes = db.scalars(select(Note.text).where(Note.program_slot_id == day["CD"].id)).all()
+        assert notes == ["Slow."]
+    assert any(o.what == "Not there" for o in parsed.obstacles)

@@ -33,6 +33,12 @@ def obstacles_path() -> Path:
     return Path(value) if value else REPO_ROOT / "internal_docs" / "import-obstacles.md"
 
 
+def overrides_path() -> Path:
+    """Private changes to the program's checklist items (see app/importer.py); may not exist."""
+    value = os.environ.get("PROGRAM_OVERRIDES_PATH")
+    return Path(value) if value else REPO_ROOT / "internal_docs" / "program-overrides.json"
+
+
 # ---- Login (WebAuthn passkeys and sessions)
 
 

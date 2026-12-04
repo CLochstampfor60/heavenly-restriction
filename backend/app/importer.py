@@ -10,6 +10,12 @@ ranked swaps; "Parked - Review List" gives excluded exercises (Section A = goal,
 Anything that does not map cleanly is not guessed at: it is written to the obstacles report
 (internal_docs/import-obstacles.md, gitignored) with the tab, the rows and the reason.
 
+Checklist items can be split or relabeled without touching the spreadsheet, with a private JSON file
+(internal_docs/program-overrides.json, gitignored; PROGRAM_OVERRIDES_PATH to move it):
+
+    {"checklist": [{"item": "<the row's exercise text>",
+                    "into": [{"name": "Band Primer", "dose": "8 reps", "note": "optional"}]}]}
+
 Re-running updates the same program_version (matched by label) instead of adding another.
 
 A travel routine workbook is recognized by its tabs and handled by app/travel_importer.py; it
@@ -18,10 +24,11 @@ becomes its own version beside the gym program, which is left as it is.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -690,6 +697,33 @@ def parse_workbook(path: Path) -> Parsed:
     return parsed
 
 
+def apply_overrides(parsed: Parsed, path: Path) -> None:
+    """Replaces Done / Skip items with the ones the private file gives. Without `note`, a part keeps
+    the row's note. Logged exercises are never touched; what does not match is reported."""
+    for rule in json.loads(path.read_text(encoding="utf-8")).get("checklist", []):
+        found = False
+        for day in parsed.days:
+            out = []
+            for slot in day.slots:
+                if slot.loggable or slot.display_name != rule["item"]:
+                    out.append(slot)
+                    continue
+                found = True
+                for part in rule["into"]:
+                    out.append(
+                        replace(
+                            slot,
+                            display_name=part["name"],
+                            names=[canonical(part["name"])],
+                            sets_text=part["dose"],
+                            note=part.get("note", slot.note),
+                        )
+                    )
+            day.slots = out
+        if not found:
+            parsed.flag(path.name, "-", rule["item"], "No checklist item has this text; not used.")
+
+
 # ---------------------------------------------------------------- writing to the database
 
 
@@ -1049,12 +1083,16 @@ def write_report(parsed: Parsed, source_name: str, path: Path) -> None:
     save_report(path, "\n".join(lines + obstacle_lines(parsed)), travel, manual)
 
 
-def run(db: Session, path: Path, report: Path | None) -> tuple[ProgramVersion, Parsed]:
+def run(
+    db: Session, path: Path, report: Path | None, overrides: Path | None = None
+) -> tuple[ProgramVersion, Parsed]:
     from app import travel_importer  # it builds on this module
 
     if travel_importer.is_travel(path):
         return travel_importer.run(db, path, report)
     parsed = parse_workbook(path)
+    if overrides is not None and overrides.is_file():
+        apply_overrides(parsed, overrides)
     version = write(db, parsed, path.name)
     db.commit()
     if report is not None:
@@ -1063,7 +1101,7 @@ def run(db: Session, path: Path, report: Path | None) -> tuple[ProgramVersion, P
 
 
 def main(argv: list[str]) -> int:
-    from app.config import obstacles_path, program_xlsx_path
+    from app.config import obstacles_path, overrides_path, program_xlsx_path
     from app.db import SessionLocal
 
     path = Path(argv[0]) if argv else program_xlsx_path()
@@ -1071,7 +1109,7 @@ def main(argv: list[str]) -> int:
         print("No spreadsheet: pass a path or set PROGRAM_XLSX_PATH in .env.", file=sys.stderr)
         return 2
     with SessionLocal() as db:
-        version, parsed = run(db, path, obstacles_path())
+        version, parsed = run(db, path, obstacles_path(), overrides_path())
         slots = sum(len(d.slots) for d in version.days)
         print(
             f"Imported {version.label}: {len(version.days)} days, {slots} slots, "
