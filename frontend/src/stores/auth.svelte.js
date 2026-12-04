@@ -71,7 +71,7 @@ export async function enrollToken(code) {
 // them. Then end the server session, wipe this phone's copy, and start over.
 export async function signOut({ discardUnsynced = false } = {}) {
   const left = await syncNow();
-  const waiting = left.total + left.failed;
+  const waiting = left.total; // refused and unstored changes included
   if (!canWipe(waiting) && !discardUnsynced) return { signedOut: false, waiting };
   try {
     await post('/api/auth/logout');

@@ -7,6 +7,14 @@ change how things work.
 
 ## [Unreleased]
 
+### Added
+- `server.ps1 doctor` fails if a workout arrived with its sets only, without statuses, cardio, times or Finish.
+
+### Fixed
+- "Saved" now means the server has every change. Anything you do (not only sets) counts as waiting from
+  that moment until the server confirms it, also when the phone cannot store it for sending. Changes the
+  server refuses are kept, shown and tried again instead of dropped.
+
 ## [0.7.1] - 2026-12-04
 
 ### Changed

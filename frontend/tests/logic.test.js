@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CHANGE_KINDS } from './change-kinds.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -121,11 +125,11 @@ test('save indicator: saved, waiting, offline', () => {
   assert.deepEqual(saveStatus({ total: 0, offline: true }), { state: 'saved', text: 'Saved' });
   assert.deepEqual(saveStatus({ total: 3, offline: false }), { state: 'waiting', text: '3 waiting to save' });
   assert.equal(saveStatus({ total: 1, offline: true }).text, 'Offline · 1 waiting to save');
-  assert.equal(saveStatus({ total: 0, offline: false, failed: 1 }).state, 'failed');
+  assert.deepEqual(saveStatus({ total: 2, offline: false, failed: 1 }), { state: 'failed', text: 'Sync problem · 2 kept on this phone' });
 });
 
 test('finish message after a forced sync', () => {
-  assert.equal(finishMessage({ total: 0, sets: 0, offline: false }), 'All sets saved to server');
+  assert.equal(finishMessage({ total: 0, sets: 0, offline: false }), 'Everything saved to server');
   assert.equal(
     finishMessage({ total: 4, sets: 3, offline: true }),
     "Offline: 3 sets and 1 other change waiting to save. They send automatically when you're back online.",
@@ -135,6 +139,7 @@ test('finish message after a forced sync', () => {
     "Offline: 1 set waiting to save. It sends automatically when you're back online.",
   );
   assert.match(finishMessage({ total: 2, sets: 0, offline: false }), /^2 changes waiting/);
+  assert.match(finishMessage({ total: 2, sets: 0, offline: false, failed: 1 }), /^2 changes did not reach the server/);
 });
 
 test('logout wipes only an empty queue', () => {
@@ -148,7 +153,7 @@ test('outbox: 401 pauses for sign-in and keeps the change', () => {
 
 test('outbox: network errors and server trouble retry, bad requests drop', () => {
   for (const s of [null, undefined, 500, 503, 403, 408, 429]) assert.equal(outboxDisposition(s), 'retry', String(s));
-  for (const s of [400, 404, 409, 422]) assert.equal(outboxDisposition(s), 'drop', String(s));
+  for (const s of [400, 404, 409, 422]) assert.equal(outboxDisposition(s), 'refused', String(s));
 });
 
 // ---------- Finish workout with exercises still open ----------
@@ -521,4 +526,24 @@ test("a resent day leaves out another workout's untouched slots", () => {
   assert.deepEqual(body.order, ['1', 'D2-1']);
   assert.deepEqual(Object.keys(body.slots), ['1', 'D2-1']);
   assert.deepEqual(body.cardio, { cardio1: 'todo' });
+});
+
+// Every kind of change the app can make. The e2e test "never looks saved" drives each one; a new kind
+// must be added there and here. Direct writes (not queued) are only for things that need the server.
+test('every change type is on the list the pending test covers', () => {
+  const src = fileURLToPath(new URL('../src/', import.meta.url));
+  const files = readdirSync(src, { recursive: true }).filter((f) => /\.(js|svelte)$/.test(f));
+  const kinds = new Set();
+  const direct = new Set();
+  for (const f of files) {
+    const code = readFileSync(join(src, f), 'utf8').replace(/^\s*\/\/.*$/gm, ''); // not the comments
+    const calls = code.match(/(?<!function )\benqueue\(/g)?.length ?? 0;
+    const named = [...code.matchAll(/(?<!function )\benqueue\(\{\s*kind: '([\w-]+)'/g)];
+    assert.equal(named.length, calls, `${f}: enqueue() without a literal kind`);
+    for (const m of named) kinds.add(m[1]);
+    for (const m of code.matchAll(/\bapi\('(?:POST|PUT|PATCH|DELETE)', [`'](\/api\/[\w-]+)/g)) direct.add(m[1]);
+    assert.equal(/fetch\(/.test(code) && !/sync\.svelte\.js$|sw-template\.js$/.test(f), false, `${f}: fetch() around the queue`);
+  }
+  assert.deepEqual([...kinds].sort(), [...CHANGE_KINDS].sort());
+  assert.deepEqual([...direct].sort(), ['/api/auth', '/api/travel-routine']);
 });

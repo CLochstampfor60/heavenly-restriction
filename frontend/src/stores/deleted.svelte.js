@@ -4,14 +4,18 @@
 // still waiting when the app closed is sent at the next launch.
 import { db } from '../db.js';
 import { isDemo } from '../mode.js';
-import { enqueue } from './sync.svelte.js';
+import { countAlso, enqueue, recount } from './sync.svelte.js';
 
 const KEY = 'deletedSets';
 // id -> { date, sent }: date is the session's date (the API path needs it).
 export const deleted = $state({ ids: {} });
 const timers = {};
 
+// Deleted here, not sent yet (the Undo window): counts as waiting.
+countAlso(() => Object.values(deleted.ids).filter((d) => !d.sent).length);
+
 function save() {
+  recount();
   db.prefs.put({ key: KEY, value: $state.snapshot(deleted.ids) }).catch(() => {});
 }
 

@@ -3,7 +3,7 @@
 // queued like any other write, and wins over the server's copy until it has been sent.
 import { db } from '../db.js';
 import { isDemo } from '../mode.js';
-import { api, enqueue } from './sync.svelte.js';
+import { api, enqueue, isWaiting } from './sync.svelte.js';
 
 // Defaults for a new account (the server has the same).
 //   restMode:    'off' | 'set' (after every set) | 'exercise' (once an exercise's last planned
@@ -54,8 +54,7 @@ export async function loadPrefs() {
 async function refreshPrefs() {
   try {
     const data = await api('GET', '/api/settings');
-    const waiting = await db.outbox.filter((e) => e.coalesce === 'prefs').count();
-    if (waiting) return; // a change from this device has not reached the server yet
+    if (await isWaiting('prefs')) return; // a change from this device has not reached the server yet
     Object.assign(prefs, fromServer(data));
     cache();
   } catch {

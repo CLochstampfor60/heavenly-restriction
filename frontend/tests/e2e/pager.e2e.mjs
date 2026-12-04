@@ -14,6 +14,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeBrowser, launchBrowser, launchProfile } from '../../scripts/browser.mjs';
+import { CHANGE_KINDS } from '../change-kinds.mjs';
 
 const PORT = 4175;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1372,6 +1373,8 @@ async function realPhone({ refuse = [], broken = false } = {}) {
   await page.clock.setFixedTime(new Date('2026-12-04T18:00:00')); // the day 0.7.0 came out
   const errors = [];
   const puts = [];
+  const writes = []; // every write the server accepted: 'METHOD /path'
+  const net = { down: false };
   page.on('pageerror', (e) => errors.push(e.message));
   const names = { 1: 'Made-up Row', 2: 'Made-up Primer', 3: 'Made-up Hip Primer', 4: 'Made-up Recovery' };
   const exercises = Object.fromEntries(
@@ -1393,12 +1396,22 @@ async function realPhone({ refuse = [], broken = false } = {}) {
     '/api/today': { version: 'v1', day, slots, cardio, travel: null, exercises: broken ? {} : exercises, session: null },
     '/api/plans': { days: [{ ...day, slots, cardio }], exercises },
     '/api/exercises': { exercises: [] },
+    '/api/progress': {
+      lifting_weekdays: [0, 2, 4], calendar: {}, week: [], durations: {}, records: [], pr_days: [], muscle_sets: [], lifts: [],
+      cardio: { target: 100, week: ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => [d, 0, null]), month: [], year: [] }, body_entries: [],
+    },
+    '/api/exercises/1': {
+      ...exercises[1],
+      sessions: [{ date: '2026-12-01', sets: [{ weight_lb: 50, reps: 10, seconds: null, client_id: 'old/1/0' }], stop: null }],
+    },
   };
   await context.route('**/api/**', (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
+    if (net.down) return route.abort();
     if (request.method() === 'PUT') puts.push({ pathname, body: request.postDataJSON() });
     if (refuse.some((date) => pathname.endsWith(date))) return route.fulfill({ status: 422, json: { detail: 'no' } });
+    if (request.method() !== 'GET') writes.push(`${request.method()} ${pathname}`);
     return route.fulfill({ json: replies[pathname] ?? {} });
   });
   const sent = (date) => puts.filter((p) => p.pathname === `/api/sessions/${date}`);
@@ -1429,7 +1442,7 @@ async function realPhone({ refuse = [], broken = false } = {}) {
       const get = idb.transaction('sessions').objectStore('sessions').get(d);
       return new Promise((ok) => (get.onsuccess = () => ok(get.result)));
     }, date);
-  return { context, page, errors, sent, until, seed, stored };
+  return { context, page, errors, sent, until, seed, stored, writes, net };
 }
 
 // A finished day as 0.6.2 left it: Done and Skip, a swap, cardio, times and Finish, never sent.
@@ -1497,7 +1510,7 @@ test('a refused or unreadable old day never blocks the app: it opens, says so, k
   await seed([oldDay('2026-12-02'), oldDay('2026-12-03'), odd]);
   await page.goto(`${BASE}/#/`);
   await page.waitForSelector('.hr-exrow');
-  await page.getByText('Sync problem · kept on this phone').waitFor();
+  await page.getByText(/Sync problem · \d+ kept on this phone/).waitFor();
   await until(() => sent('2026-12-03').length === 1); // the good one still goes
   assert.deepEqual(await stored('2026-12-02'), oldDay('2026-12-02'));
   assert.deepEqual(await stored('2026-12-01'), odd);
@@ -1513,5 +1526,124 @@ test('a screen that cannot be drawn shows a message and the menu, not a blank pa
   await page.getByRole('heading', { name: "This screen couldn't open" }).waitFor();
   await page.getByRole('link', { name: 'Library' }).click();
   await page.getByRole('heading', { name: 'Exercise library' }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+// Each kind of change, made on the real screens. `sent`: the write that must reach the server.
+const CHANGES = {
+  set: {
+    sent: /^POST .*\/sets$/,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/log/1'));
+      const boxes = visible(page).getByRole('textbox');
+      await boxes.first().fill('50');
+      await boxes.nth(1).fill('10');
+      await visible(page).getByRole('button', { name: /^Log set 1/ }).last().click();
+    },
+  },
+  undo: {
+    sent: /^DELETE .*\/sessions\/.*\/sets\//,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/log/1'));
+      await visible(page).getByRole('button', { name: /^Set 1 done.*tap to undo$/ }).click();
+    },
+  },
+  stop: {
+    sent: /^POST .*\/stops$/,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/log/1'));
+      await stopHere(page);
+    },
+  },
+  unstop: {
+    sent: /^DELETE .*\/stops\//,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/log/1'));
+      await visible(page).getByRole('button', { name: 'Undo stop' }).click();
+    },
+  },
+  state: {
+    sent: /^PUT \/api\/sessions\//,
+    make: (page) => page.getByRole('button', { name: 'Mark Bike done' }).click(),
+  },
+  prefs: {
+    sent: /^PUT \/api\/settings$/,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/settings'));
+      await page.getByRole('radio', { name: /^After each exercise/ }).click();
+    },
+  },
+  metric: {
+    sent: /^PUT \/api\/body-metrics\//,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/progress'));
+      await page.getByRole('tab', { name: 'Weight' }).click();
+      await page.getByRole('button', { name: 'Log weight and waist' }).first().click();
+      await page.getByRole('textbox', { name: 'Bodyweight in pounds' }).fill('180');
+      await page.getByRole('textbox', { name: 'Bodyweight in pounds' }).blur();
+      await page.getByRole('dialog').getByRole('button', { name: /^Save/ }).click();
+    },
+  },
+  'delete-set': {
+    sent: /^DELETE \/api\/sets\//,
+    async make(page) {
+      await page.evaluate(() => (location.hash = '#/exercise/1'));
+      await page.getByRole('button', { name: /^Delete set 1:/ }).click();
+    },
+  },
+};
+
+for (const [what, refuseStorage] of [['with no connection', false], ['when the phone cannot store it for sending', true]]) {
+  test(`a change of any kind never looks saved before the server has it, ${what}`, async () => {
+    assert.deepEqual(Object.keys(CHANGES).sort(), [...CHANGE_KINDS].sort());
+    const { context, page, errors, until, writes, net } = await realPhone();
+    if (refuseStorage) {
+      // What 0.6.x did to every state change: the outbox will not take it.
+      await context.addInitScript(() => {
+        const { add } = IDBObjectStore.prototype;
+        IDBObjectStore.prototype.add = function (...args) {
+          if (this.name === 'outbox') throw new DOMException('could not be cloned', 'DataCloneError');
+          return add.apply(this, args);
+        };
+      });
+    }
+    await page.goto(`${BASE}/#/`);
+    await page.waitForSelector('.hr-exrow');
+    await page.evaluate(() => (location.hash = '#/exercise/1')); // its history, kept for offline
+    await page.getByRole('button', { name: /^Delete set 1:/ }).waitFor();
+    await page.evaluate(() => (location.hash = '#/progress'));
+    await page.getByRole('button', { name: 'Log weight and waist' }).first().waitFor();
+    await page.evaluate(() => (location.hash = '#/'));
+    const label = page.locator('.save-status');
+    for (const [kind, change] of Object.entries(CHANGES)) {
+      await label.getByText('Saved', { exact: true }).waitFor();
+      net.down = true;
+      const before = writes.length;
+      await change.make(page);
+      await page.evaluate(() => (location.hash = '#/'));
+      await label.waitFor();
+      await page.waitForTimeout(400);
+      assert.notEqual((await label.innerText()).trim(), 'Saved', `${kind}: unsent, but shown as saved`);
+      assert.match(await label.innerText(), /[1-9]\d* (waiting|kept)/, kind);
+      assert.equal(writes.length, before);
+      net.down = false;
+      if (kind === 'delete-set') await page.waitForTimeout(5200); // its Undo window
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await until(() => writes.slice(before).some((w) => change.sent.test(w)));
+    }
+    await label.getByText('Saved', { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('a refused change is kept, shown as a problem after a restart too, and tried again', async () => {
+  const { page, errors, sent, until } = await realPhone({ refuse: ['2026-12-04'] });
+  await page.goto(`${BASE}/#/`);
+  await page.getByRole('button', { name: 'Mark Bike done' }).click();
+  await page.getByText(/Sync problem · 1 kept on this phone/).waitFor();
+  const tries = sent('2026-12-04').length;
+  await page.reload();
+  await page.getByText(/Sync problem · 1 kept on this phone/).waitFor();
+  await until(() => sent('2026-12-04').length > tries);
   assert.deepEqual(errors, []);
 });

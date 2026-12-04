@@ -289,15 +289,16 @@ function plural(n, word) {
 
 // The small indicator on Today and Set logging.
 export function saveStatus({ total, offline, failed = 0 }) {
-  if (failed) return { state: 'failed', text: 'Sync problem · kept on this phone' };
+  if (failed) return { state: 'failed', text: `Sync problem · ${total} kept on this phone` };
   if (!total) return { state: 'saved', text: 'Saved' };
   return { state: offline ? 'offline' : 'waiting', text: `${offline ? 'Offline · ' : ''}${total} waiting to save` };
 }
 
 // What "Finish workout" reports after forcing a sync.
-export function finishMessage({ total, sets, offline }) {
-  if (!total) return 'All sets saved to server';
+export function finishMessage({ total, sets, offline, failed = 0 }) {
+  if (!total) return 'Everything saved to server';
   const what = sets ? `${plural(sets, 'set')}${total > sets ? ` and ${plural(total - sets, 'other change')}` : ''}` : plural(total, 'change');
+  if (failed) return `${what} did not reach the server. Kept on this phone and tried again.`;
   return `${offline ? 'Offline: ' : ''}${what} waiting to save. ${total === 1 ? 'It sends' : 'They send'} automatically when you're back online.`;
 }
 
@@ -345,12 +346,12 @@ export function canWipe(total) {
 
 // What the outbox does with a failed send. 401: keep everything and pause until sign-in
 // (sync waits for login). Network errors, 5xx, 403, 408, 429: keep and retry later. Other
-// 4xx: the server will never accept it, so drop it.
+// 4xx: refused. It is kept, shown as a problem and tried again at the next start.
 export function outboxDisposition(status) {
   if (status == null) return 'retry';
   if (status === 401) return 'auth';
   if (status >= 500 || status === 403 || status === 408 || status === 429) return 'retry';
-  return 'drop';
+  return 'refused';
 }
 
 // ---------- Passkeys ----------

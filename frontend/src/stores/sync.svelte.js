@@ -4,20 +4,53 @@ import { db } from '../db.js';
 import { outboxDisposition, queueCounts } from '../logic.js';
 import { isDemo } from '../mode.js';
 
-// pending: changes waiting for the server; pendingSets: how many of them are logged sets.
+// pending: every change made here that the server has not confirmed, of any kind; pendingSets: how
+// many of them are logged sets. A change counts from the moment enqueue() is called, not from when it
+// is stored, so one that cannot be stored or is refused can never look saved.
+// failed: those that hit a problem (refused, or this phone could not store them). Still in `pending`.
 // authRequired: the server answered 401, so the queue is paused until you sign in.
-// failed: changes this run could not queue, or that the server refused. They are still in this phone's
-// own copy of the day; sign-out (which wipes it) counts them as waiting.
 export const sync = $state({ pending: 0, pendingSets: 0, offline: false, authRequired: false, failed: 0 });
 
-async function recount() {
+const held = []; // not in the outbox yet, in order: on their way there, or it would not take them
+const refused = new Set(); // refused this run: outbox seq, or the held entry itself; tried again next start
+const others = []; // functions counting changes that are not queued yet on purpose (an Undo window)
+let stored = []; // the outbox, as last read
+let storeFailed = false;
+let problems = 0; // changes that could not even be read to send them (resend.js)
+
+function count() {
+  const all = queueCounts([...stored, ...held]);
+  sync.pending = all.total + problems + others.reduce((n, waiting) => n + waiting(), 0);
+  sync.pendingSets = all.sets;
+  sync.failed = problems + refused.size + (storeFailed ? held.filter((e) => !refused.has(e)).length : 0);
+}
+
+export async function recount() {
+  if (isDemo()) return;
   try {
-    const counts = queueCounts(await db.outbox.toArray());
-    sync.pending = counts.total;
-    sync.pendingSets = counts.sets;
+    stored = await db.outbox.toArray();
+    for (const key of refused) {
+      if (typeof key === 'number' && !stored.some((e) => e.seq === key)) refused.delete(key); // replaced by a newer one
+    }
   } catch {
-    // IndexedDB unavailable: leave the last counts
+    // IndexedDB unavailable: keep the last counts
   }
+  count();
+}
+
+// Local changes that will be queued later count as pending too.
+export function countAlso(waiting) {
+  others.push(waiting);
+}
+
+export function reportProblem() {
+  problems += 1;
+  count();
+}
+
+// Is a change with this `coalesce` key still waiting?
+export async function isWaiting(coalesce) {
+  return held.some((e) => e.coalesce === coalesce) || (await db.outbox.filter((e) => e.coalesce === coalesce).count()) > 0;
 }
 
 const handlers = {};
@@ -74,31 +107,57 @@ let queued = Promise.resolve();
 // `coalesce`: a later entry with the same key replaces an unsent earlier one.
 export function enqueue(entry) {
   if (isDemo()) return Promise.resolve();
-  // A plain copy, taken now: IndexedDB refuses Svelte's state objects, and the change would be lost.
-  const plain = $state.snapshot(entry);
-  queued = queued.then(() => write(plain));
+  // A plain copy, taken now, of exactly what is sent: IndexedDB refuses Svelte's state objects.
+  held.push(JSON.parse(JSON.stringify(entry)));
+  count();
+  queued = queued.then(store);
   return queued;
 }
 
-async function write(entry) {
-  try {
-    if (entry.coalesce) await db.outbox.filter((e) => e.coalesce === entry.coalesce).delete();
-    await db.outbox.add(entry);
-  } catch (error) {
-    console.warn('Could not queue a change for the server.', error);
-    sync.failed += 1;
+// Moves held changes to the outbox. One it will not take is sent straight from memory, after
+// everything stored before it.
+async function store() {
+  for (let k = 0; k < held.length; ) {
+    const entry = held[k];
+    if (refused.has(entry)) {
+      k += 1;
+      continue;
+    }
+    try {
+      await db.transaction('rw', db.outbox, async () => {
+        if (entry.coalesce) await db.outbox.filter((e) => e.coalesce === entry.coalesce).delete();
+        await db.outbox.add(entry);
+      });
+      storeFailed = false;
+    } catch (error) {
+      console.warn('Could not store a change for the server; sending it directly.', error);
+      storeFailed = true;
+      await run();
+      const result = await send(entry);
+      if (result === 'keep') break;
+      if (result === 'refused') {
+        refused.add(entry);
+        continue;
+      }
+    }
+    held.splice(k, 1);
   }
   await recount();
-  flush();
+  run();
 }
 
 let running = null;
 
-// Sends queued changes in order. Calls made while a run is in progress share that run.
-export function flush() {
-  if (isDemo()) return Promise.resolve();
+function run() {
   running ??= drain().finally(() => (running = null));
   return running;
+}
+
+// Sends queued changes in order. Calls made while a run is in progress share that run.
+export async function flush() {
+  if (isDemo()) return;
+  if (held.length) await (queued = queued.then(store));
+  await run();
 }
 
 // Forces a sync now (Finish workout) and reports what is still waiting.
@@ -110,31 +169,42 @@ export async function syncNow() {
   return { total: sync.pending, sets: sync.pendingSets, offline: sync.offline, failed: sync.failed };
 }
 
+// 'sent', 'keep' (stop; try again later) or 'refused' (go on with the next; never thrown away).
+async function send(entry) {
+  let reply;
+  try {
+    reply = await api(entry.method, entry.path, entry.body);
+  } catch (error) {
+    const status = error instanceof HttpError ? error.status : null;
+    const what = outboxDisposition(status);
+    sync.offline = status === null;
+    if (what === 'auth') sync.authRequired = true;
+    if (what !== 'refused') return 'keep';
+    console.warn('The server refused a change; keeping it.', entry, error);
+    return 'refused';
+  }
+  sync.offline = false;
+  sync.authRequired = false;
+  try {
+    handlers[entry.kind]?.(reply, entry);
+  } catch (error) {
+    console.warn('The change was saved, but its reply could not be used.', error);
+  }
+  return 'sent';
+}
+
 async function drain() {
   try {
     for (;;) {
-      const entry = await db.outbox.orderBy('seq').first();
+      const entry = await db.outbox.orderBy('seq').filter((e) => !refused.has(e.seq)).first();
       if (!entry) break;
-      try {
-        const reply = await api(entry.method, entry.path, entry.body);
-        sync.offline = false;
-        sync.authRequired = false;
-        try {
-          handlers[entry.kind]?.(reply, entry);
-        } catch (error) {
-          console.warn('The change was saved, but its reply could not be used.', error);
-        }
-      } catch (error) {
-        const status = error instanceof HttpError ? error.status : null;
-        const what = outboxDisposition(status);
-        sync.offline = status === null;
-        if (what === 'auth') sync.authRequired = true;
-        if (what !== 'drop') break; // keep it; send again after sign-in or when back online
-        console.warn('The server refused a change; dropping it.', entry, error);
-        sync.failed += 1;
-      }
-      await db.outbox.delete(entry.seq);
+      const result = await send(entry);
+      if (result === 'keep') break;
+      if (result === 'refused') refused.add(entry.seq);
+      else await db.outbox.delete(entry.seq);
     }
+  } catch (error) {
+    console.warn('Could not read the changes waiting on this phone.', error);
   } finally {
     await recount();
   }

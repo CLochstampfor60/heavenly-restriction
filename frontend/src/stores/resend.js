@@ -5,7 +5,7 @@
 import { dateKey, db } from '../db.js';
 import { missedState } from '../logic.js';
 import { isDemo } from '../mode.js';
-import { enqueue, onResult, sync } from './sync.svelte.js';
+import { enqueue, isWaiting, onResult, reportProblem } from './sync.svelte.js';
 import { todayState } from './workout.svelte.js';
 
 const FIRST = '2026-11-23';
@@ -26,14 +26,15 @@ export async function resendMissedDays() {
         const body = row.date === today ? todayState() : missedState(row);
         if (!body) continue;
         const coalesce = `state/${row.date}`;
+        if (await isWaiting(coalesce)) continue; // a newer copy, or one the server refused before
         await enqueue({ kind: 'state', method: 'PUT', path: `/api/sessions/${row.date}`, body, coalesce, resend: row.date });
       } catch (error) {
         console.warn('Could not send an earlier day again; it stays on this phone.', error);
-        sync.failed += 1;
+        reportProblem();
       }
     }
   } catch (error) {
     console.warn('Could not read the earlier days; trying at the next start.', error);
-    sync.failed += 1;
+    reportProblem();
   }
 }

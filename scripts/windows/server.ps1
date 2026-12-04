@@ -332,6 +332,17 @@ function Invoke-Doctor {
             default { Report FAIL "Database schema: could not check ($schema)" 'Check that .venv exists: .\.venv\Scripts\python -m pip install -r backend\requirements.txt' }
         }
     }
+    # Workouts whose sets arrived without the rest (statuses, cardio, times, Finish).
+    if (Test-Path $db) {
+        $whole = & $python (Join-Path $PSScriptRoot 'sync_check.py') $db 2>&1
+        $parts = "$whole" -split ' '
+        switch ($LASTEXITCODE) {
+            0 { Report PASS 'Workouts: every one since 0.7.1 arrived whole, not only its sets' }
+            1 { Report FAIL "Workouts: $($parts[0]) arrived with sets only (no statuses, cardio, times or Finish)" 'Open the app on the phone and read the label at the top of Today. Do not sign out or clear its data' }
+            default { Report FAIL "Workouts: could not check ($whole)" 'Run doctor again; if it stays: .\scripts\windows\server.ps1 migrate' }
+        }
+        if ($LASTEXITCODE -ne 2 -and [int]$parts[1]) { Report INFO "Workouts: $($parts[1]) from 0.6.0 to 0.7.0 have sets only (known; the sync bug fixed in 0.7.1)" }
+    }
     # Off-machine backup (HR_BACKUP_DIR): newest at most 36 hours old, and it passes
     # PRAGMA integrity_check on a local copy.
     $v = $null
