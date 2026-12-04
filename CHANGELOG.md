@@ -7,6 +7,8 @@ change how things work.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
 ### Changed
 - A screen that cannot be drawn shows a message with the menu instead of a blank page. Today says "Sync
   problem" when a change did not reach the server, and signing out is refused until it has.
@@ -386,7 +388,8 @@ change how things work.
 - A FastAPI server that serves the app and its API from one origin, with secret scanning, linting
   and tests set up from the start.
 
-[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.0...v0.6.1
