@@ -24,6 +24,7 @@ from app.models import (
     Note,
     NoteKind,
     ProgramDay,
+    ProgramKind,
     ProgramSlot,
     ProgramVersion,
     SessionSlot,
@@ -46,8 +47,10 @@ GEAR = ["Bands", "Hip Halo", "Straps"]
 # ---------------------------------------------------------------- helpers
 
 
-def active_version(db: Session) -> ProgramVersion | None:
-    return db.scalar(select(ProgramVersion).where(ProgramVersion.active))
+def active_version(db: Session, kind: ProgramKind = ProgramKind.GYM) -> ProgramVersion | None:
+    return db.scalar(
+        select(ProgramVersion).where(ProgramVersion.active, ProgramVersion.kind == kind.value)
+    )
 
 
 def day_for(db: Session, version: ProgramVersion | None, on: Date) -> ProgramDay | None:

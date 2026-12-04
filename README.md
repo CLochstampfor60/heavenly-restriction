@@ -54,6 +54,12 @@ $env:PYTHONPATH = "backend"
 .\.venv\Scripts\python -m app.importer
 ```
 
+To add a travel routine beside the gym program, import its workbook by path (also kept outside the repo):
+
+```powershell
+.\.venv\Scripts\python -m app.importer "C:\path\outside\the\repo\Travel_Routine.xlsx"
+```
+
 Re-running updates the same program version. Anything the importer cannot map cleanly is listed in `internal_docs\import-obstacles.md` (local only) instead of being guessed.
 
 Build the app and serve it, API and PWA from one origin, at http://127.0.0.1:8000:

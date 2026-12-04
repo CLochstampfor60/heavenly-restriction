@@ -5,6 +5,11 @@ order) and cardio_entries. Exercises are shared across versions so history follo
 from one version to the next; edits create a new program_version and old logs keep pointing at
 the version they used.
 
+Two kinds of program can be active at once, one version each: the gym program (a day per weekday)
+and the travel routine (one day, done on any date). A date still has one session; travel slots
+carry keys starting with TRAVEL_PREFIX, so they sit beside the gym day's slots in that session and
+nothing logged under one is ever mixed up with the other.
+
 Session side: one workout_session per calendar date, session_slots for per-slot state (status,
 swap, later), set_logs under the exercise actually done, stop_events, notes.
 """
@@ -25,6 +30,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -34,6 +40,15 @@ def utcnow() -> datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+# Slot keys of the travel routine ("T-1", "T-W2"); no gym slot code starts with this.
+TRAVEL_PREFIX = "T-"
+
+
+class ProgramKind(StrEnum):
+    GYM = "gym"
+    TRAVEL = "travel"
 
 
 class Block(StrEnum):
@@ -165,6 +180,10 @@ class ProgramVersion(Base):
     label: Mapped[str] = mapped_column(String(40), unique=True)  # e.g. "v6.2"
     title: Mapped[str | None] = mapped_column(Text)
     source_name: Mapped[str | None] = mapped_column(String(255))  # file name only, no path
+    # ProgramKind. `active` means the version in use for its kind: one gym, one travel.
+    kind: Mapped[str] = mapped_column(
+        String(10), default=ProgramKind.GYM.value, server_default=ProgramKind.GYM.value
+    )
     active: Mapped[bool] = mapped_column(Boolean, default=False)
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -182,11 +201,13 @@ class ProgramDay(Base):
         ForeignKey("program_version.id", ondelete="CASCADE")
     )
     key: Mapped[str] = mapped_column(String(20))  # gym1..gym5, sat, sun
-    weekday: Mapped[int] = mapped_column(Integer)  # 0 = Monday
+    weekday: Mapped[int] = mapped_column(Integer)  # 0 = Monday; unused (0) for a travel day
     name: Mapped[str] = mapped_column(String(80))  # "Upper 1"
     title: Mapped[str | None] = mapped_column(Text)
     subtitle: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # Travel: how the main circuit runs: {rounds, work_s, rest_s, round_rest_s}. None otherwise.
+    circuit: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
     version: Mapped[ProgramVersion] = relationship(back_populates="days")
     slots: Mapped[list["ProgramSlot"]] = relationship(
@@ -225,6 +246,11 @@ class ProgramSlot(Base):
     rest_s: Mapped[int | None] = mapped_column(Integer)
     # False when the slot is shown as a checklist item only (routines, unparsed doses).
     loggable: Mapped[bool] = mapped_column(Boolean, default=True)
+    # A slot whose exercise changes every round, in order (round 1, 2, ...):
+    # [{exercise_id, measure, target_min, target_max, per_side, text}]. None for a normal slot.
+    rotation: Mapped[list | None] = mapped_column(JSON(none_as_null=True))
+    # Kept when today's session is set to Short on time (travel).
+    short: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     day: Mapped[ProgramDay] = relationship(back_populates="slots")
     exercise: Mapped[Exercise] = relationship(foreign_keys=[exercise_id])
@@ -289,6 +315,8 @@ class WorkoutSession(Base):
     # What was actually done on each cardio item, same keys: {type, minutes, incline, mph, level}.
     cardio_log: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     finished: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Short on time: today's travel routine is only its `short` slots.
+    short: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Rest timer for this session only (the pager's toggle): "on", "off", or None to follow
     # the account setting.
     rest_timer: Mapped[str | None] = mapped_column(String(8))
@@ -324,6 +352,10 @@ class SessionSlot(Base):
 
     session: Mapped[WorkoutSession] = relationship(back_populates="slots")
 
+    @hybrid_property
+    def travel(self) -> bool:
+        return self.slot_key.startswith(TRAVEL_PREFIX)
+
 
 class SetLog(Base):
     """One logged set, under the exercise actually done.
@@ -348,6 +380,11 @@ class SetLog(Base):
     is_pr: Mapped[bool] = mapped_column(Boolean, default=False)
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
+    # Travel sets never count toward gym PRs, last-time values or the Lift tab.
+    @hybrid_property
+    def travel(self) -> bool:
+        return self.slot_key.startswith(TRAVEL_PREFIX)
+
 
 class StopEvent(Base):
     __tablename__ = "stop_event"
@@ -363,6 +400,10 @@ class StopEvent(Base):
     symptom: Mapped[str] = mapped_column(String(60))
     note: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    @hybrid_property
+    def travel(self) -> bool:
+        return self.slot_key.startswith(TRAVEL_PREFIX)
 
 
 class BodyMetric(Base):
