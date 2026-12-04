@@ -7,6 +7,8 @@ change how things work.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-04
+
 ### Added
 - `server.ps1 doctor` fails if a workout arrived with its sets only, without statuses, cardio, times or Finish.
 
@@ -400,7 +402,8 @@ change how things work.
 - A FastAPI server that serves the app and its API from one origin, with secret scanning, linting
   and tests set up from the start.
 
-[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.1...v0.6.2
