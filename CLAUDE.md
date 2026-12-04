@@ -27,7 +27,7 @@ Full scope: "Heavenly Restriction — Scope v0.1" (Claude doc). This file is the
 Program edits create a new program_version; old logs stay tied to the version they used.
 
 ## Parking lot — do NOT build unless asked
-Warmup Routine module, injury guardrails as enforced rules (they are pinned notes for now), scale/Fitbit import, a read-only Reference section in the Library for the program's guide tabs (Shonen, Calisthenics Translation, Hip Halo, Rehab & Activation, Core Menu).
+Warmup Routine module, injury guardrails as enforced rules (they are pinned notes for now), scale/Fitbit import, a read-only Reference section in the Library for the program's guide tabs (calisthenics progression blocks, Calisthenics Translation, Hip Halo, Rehab & Activation, Core Menu).
 
 ## UI rules
 - At the gym: fewest taps, least typing, least thinking. Show plenty of data, ask for little input. No confirmation dialogs except Stop and Finish workout.
