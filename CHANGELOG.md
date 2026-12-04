@@ -15,6 +15,10 @@ change how things work.
   off, with or without a signal. Rounds are logged like sets, one movement can change exercise every
   round, and a Next button goes round the circuit. Short on time keeps only the key movements.
 
+### Fixed
+- The theme and accent no longer go back to the old ones when the app is closed within about a minute
+  of changing them. The browser was still holding the change in memory; it is now saved at once.
+
 ### Removed
 - The unused option that let a line chart's axis go below 0. Every chart starts at 0 or above, as
   before.

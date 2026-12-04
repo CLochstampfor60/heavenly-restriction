@@ -10,7 +10,10 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 import { preview } from 'vite';
-import { closeBrowser, launchBrowser } from '../../scripts/browser.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { closeBrowser, launchBrowser, launchProfile } from '../../scripts/browser.mjs';
 
 const PORT = 4175;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -959,6 +962,39 @@ test('Settings > About shows the version and the build commit', async () => {
   assert.match(await page.locator('.about-card').innerText(), /Heavenly Restriction \d+\.\d+\.\d+ · build [0-9a-f]{7,}(\+changes)? · MIT License/);
   await context.close();
   assert.deepEqual(errors, []);
+});
+
+// ---------- Appearance ----------
+
+const look = (page) => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.accent]);
+
+test('theme and accent survive the app being killed right after the change, and later reloads', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hr-profile-'));
+  const options = { viewport: { width: 360, height: 780 }, colorScheme: 'dark' };
+  let app;
+  try {
+    app = await launchProfile(dir, options);
+    let page = app.context.pages()[0];
+    await page.goto(`${BASE}/#/settings`); // mode 'demo' has no API: the settings screen opens offline-style
+    await page.evaluate(() => localStorage.setItem('hr-demo', '1'));
+    await page.reload();
+    await page.getByRole('button', { name: 'Light', exact: true }).click();
+    await page.getByRole('radio', { name: /^Plum/ }).click();
+    await page.waitForTimeout(300);
+    await app.kill();
+    app = await launchProfile(dir, options);
+    page = app.context.pages()[0];
+    await page.goto(`${BASE}/#/settings`);
+    await page.waitForFunction(() => document.documentElement.dataset.accent === 'plum');
+    assert.deepEqual(await look(page), ['light', 'plum']);
+    // Repaired for the next launch: applied before the app's own code runs.
+    await page.route('**/assets/*.js', (route) => route.abort());
+    await page.reload();
+    assert.deepEqual(await look(page), ['light', 'plum']);
+  } finally {
+    await app?.kill();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });
 
 // ---------- Travel mode ----------

@@ -7,7 +7,7 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import { checkAuth, needsSignIn } from './stores/auth.svelte.js';
 import { loadDeleted } from './stores/deleted.svelte.js';
-import { watchSystemTheme } from './settings.svelte.js';
+import { restoreSettings, watchSystemTheme } from './settings.svelte.js';
 import { loadPrefs } from './stores/prefs.svelte.js';
 import { checkPersistence } from './stores/storage.svelte.js';
 import { registerServiceWorker } from './stores/updates.svelte.js';
@@ -21,7 +21,9 @@ registerServiceWorker();
 // opens from this phone's copy and changes queue until sign-in. Then load today's program (API,
 // or demo data) and resume the session before the first render.
 const target = document.getElementById('app');
-checkAuth().then(async () => {
+async function start() {
+  await restoreSettings();
+  await checkAuth();
   if (needsSignIn()) {
     location.hash = '#/login';
     mount(App, { target });
@@ -31,4 +33,5 @@ checkAuth().then(async () => {
   await loadDeleted(); // sets deleted from history stay hidden, offline too
   await loadToday();
   mount(App, { target });
-});
+}
+start();

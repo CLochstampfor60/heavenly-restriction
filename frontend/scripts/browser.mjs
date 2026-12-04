@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 export const MARKER = '--hr-test-browser';
 const windows = process.platform === 'win32';
-const runId = `${process.pid}-${randomBytes(4).toString('hex')}`;
+const newRun = () => `${process.pid}-${randomBytes(4).toString('hex')}`;
+const runId = newRun();
 const mine = `${MARKER}=${runId}`;
 let hooked = false;
 let open = 0; // browsers launched and not yet closed by closeBrowser()
@@ -113,6 +114,38 @@ export async function launchBrowser() {
       const browser = await chromium.launch({ channel, headless: true, args: [mine] });
       open += 1;
       return browser;
+    } catch (error) {
+      errors.push(`${channel}: ${error.message.split('\n')[0]}`);
+    }
+  }
+  throw new Error(`Needs Microsoft Edge or Google Chrome installed.\n${errors.join('\n')}`);
+}
+
+// A headless browser with its profile kept in `dir`, for what must outlive a restart. Returns
+// { context, kill }: kill() ends its processes at once, as Android does to an app swiped away.
+// Ended by kill() or the exit hook, never by closeBrowser().
+export async function launchProfile(dir, options = {}) {
+  const { chromium } = await import('playwright-core');
+  const run = newRun();
+  process.once('exit', () => killRun(run));
+  const errors = [];
+  for (const channel of ['msedge', 'chrome']) {
+    try {
+      const context = await chromium.launchPersistentContext(dir, {
+        ...options,
+        channel,
+        headless: true,
+        args: [`${MARKER}=${run}`],
+      });
+      const kill = async () => {
+        for (let k = 0; k < 10; k++) {
+          killRun(run);
+          await new Promise((r) => setTimeout(r, 500));
+          if (!markedProcesses().some((p) => p.run === run)) return;
+        }
+        throw new Error('The profile browser is still running after kill().');
+      };
+      return { context, kill };
     } catch (error) {
       errors.push(`${channel}: ${error.message.split('\n')[0]}`);
     }
