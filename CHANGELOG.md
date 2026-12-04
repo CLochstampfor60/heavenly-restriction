@@ -7,6 +7,8 @@ change how things work.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
+
 ### Added
 - Travel program: a travel routine can be imported from its own workbook and is kept beside the gym
   program, each with its own version. It reuses exercises already in the library, adds the missing
@@ -374,7 +376,8 @@ change how things work.
 - A FastAPI server that serves the app and its API from one origin, with secret scanning, linting
   and tests set up from the start.
 
-[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.5.1...v0.6.0
