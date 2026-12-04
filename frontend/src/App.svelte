@@ -1,4 +1,5 @@
 <script>
+  import AddSheet from './components/AddSheet.svelte';
   import SwapSheet from './components/SwapSheet.svelte';
   import { route } from './router.svelte.js';
   import ExerciseCard from './screens/ExerciseCard.svelte';
@@ -14,7 +15,7 @@
 
   const logId = $derived(route.path.match(/^\/log\/([^/]+)$/)?.[1]);
   const exerciseId = $derived(route.path.match(/^\/exercise\/(\w+)$/)?.[1]);
-  const onPage = $derived(!!logId && (!!day.slots[logId] || day.cardio.some((c) => c.id === logId)));
+  const onPage = $derived(!!logId && (logId === 'add' || !!day.slots[logId] || day.cardio.some((c) => c.id === logId)));
 
   // Leaving a screen (Home, the back gesture) closes the swap sheet with it.
   $effect(() => {
@@ -57,4 +58,5 @@
     <Today />
   {/if}
   <SwapSheet />
+<AddSheet />
 </div>

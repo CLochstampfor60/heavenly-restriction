@@ -4,6 +4,7 @@ Dates are the phone's local calendar date (YYYY-MM-DD); the server never guesses
 Writes are idempotent where the phone may retry them: sets and stops carry a client_id.
 """
 
+import re
 from collections import defaultdict
 from datetime import date as Date
 from datetime import datetime
@@ -44,6 +45,9 @@ DB = Annotated[Session, Depends(get_db)]
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 SLOT_STATUSES = {"todo", "active", "done", "skipped", "stopped"}
 GEAR = ["Bands", "Hip Halo", "Straps"]
+# Exercises added to one day have keys like "A-1", or "T-A-1" when added in travel mode. They have
+# no program slot; swapped_to_id holds the exercise.
+ADDED = re.compile(r"(T-)?A-\d{1,3}")
 
 
 # ---------------------------------------------------------------- helpers
@@ -78,7 +82,7 @@ def add_travel_slots(db: Session, session: WorkoutSession) -> None:
     """Puts the travel routine's slots in the session, after the gym day's. Done on the first
     write to one of them, so a session only has them when travel mode was used that day."""
     day = travel_day(db, session)
-    if day is None or any(s.travel for s in session.slots):
+    if day is None or any(s.travel and s.program_slot_id for s in session.slots):
         return
     for slot in day.slots:
         session.slots.append(
@@ -113,12 +117,23 @@ def get_session(db: Session, on: Date, create: bool = True) -> WorkoutSession | 
     return session
 
 
-def session_slot(db: Session, session: WorkoutSession, key: str) -> SessionSlot:
+def session_slot(
+    db: Session, session: WorkoutSession, key: str, exercise_id: int | None = None
+) -> SessionSlot:
+    """The slot with this key. One for an added exercise is made here if a set (or a stop) for it
+    arrives before the session state that names it; that needs the exercise."""
     if key.startswith(TRAVEL_PREFIX):
         add_travel_slots(db, session)
     for s in session.slots:
         if s.slot_key == key:
             return s
+    if exercise_id is not None and ADDED.fullmatch(key):
+        slot = SessionSlot(
+            slot_key=key, position=len(session.slots), status="todo", swapped_to_id=exercise_id
+        )
+        session.slots.append(slot)
+        db.flush()
+        return slot
     raise HTTPException(404, f"No slot {key} in this session")
 
 
@@ -473,12 +488,37 @@ class SessionState(BaseModel):
     short: bool | None = None
     order: list[str] = Field(default_factory=list)
     slots: dict[str, SlotState] = Field(default_factory=dict)
+    # Every exercise added to today (its slot's `swapped_to` is the exercise); others with nothing
+    # logged are removed. Left out (older app copies): unchanged.
+    added: list[str] | None = None
     # Today's rest timer, overriding the setting for this session only. Left out (older app
     # copies): unchanged. null: follow the setting.
     rest_timer: Literal["on", "off"] | None = None
     # When Start workout / Finish workout were tapped, from the phone. Left out: unchanged.
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+def sync_added(db: Session, session: WorkoutSession, body: SessionState) -> None:
+    for key in body.added:
+        state = body.slots.get(key)
+        if state and state.swapped_to and ADDED.fullmatch(key):
+            exercise_or_404(db, state.swapped_to)
+            session_slot(db, session, key, state.swapped_to)
+    for slot in list(session.slots):
+        if slot.slot_key in body.added or not ADDED.fullmatch(slot.slot_key):
+            continue
+        logged = any(
+            db.scalar(
+                select(model.id).where(
+                    model.session_id == session.id, model.slot_key == slot.slot_key
+                )
+            )
+            for model in (SetLog, StopEvent)
+        )
+        if not logged:
+            session.slots.remove(slot)
+    db.flush()
 
 
 @router.put("/sessions/{date}")
@@ -504,6 +544,8 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
         session.cardio_log = {k: v.model_dump() for k, v in body.cardio_log.items()}
     if any(key.startswith(TRAVEL_PREFIX) for key in body.slots):
         add_travel_slots(db, session)
+    if body.added is not None:
+        sync_added(db, session, body)
     by_key = {s.slot_key: s for s in session.slots}
     for key, state in body.slots.items():
         if key not in by_key:
@@ -524,7 +566,7 @@ def put_session(date: Date, body: SessionState, db: DB) -> dict:
             s.planned_sets = state.planned_sets
     # The gym day's keys, and the travel routine's once it is in use. Keys the phone did not send
     # keep their places after the ones it did.
-    known = {s.slot_key for s in session.slots if not s.travel}
+    known = {s.slot_key for s in session.slots if not s.travel and not ADDED.fullmatch(s.slot_key)}
     if body.order and known <= set(body.order) <= set(by_key):
         rest = [s.slot_key for s in session.slots if s.slot_key not in body.order]
         for k, key in enumerate([*dict.fromkeys(body.order), *rest]):
@@ -555,8 +597,8 @@ def log_set(date: Date, body: SetIn, response: Response, db: DB) -> dict:
         response.status_code = 200
         return set_dict(existing)
     session = get_session(db, date)
-    slot = session_slot(db, session, body.slot_key)
     ex = exercise_or_404(db, body.exercise_id)
+    slot = session_slot(db, session, body.slot_key, ex.id)
     clash = db.scalar(
         select(SetLog).where(
             SetLog.session_id == session.id,
@@ -984,13 +1026,8 @@ def library(db: DB) -> dict:
     for ex in db.scalars(select(Exercise).order_by(Exercise.name)):
         if ex.routine:
             continue
-        top = db.scalar(
-            select(SetLog)
-            .join(WorkoutSession)
-            .where(SetLog.exercise_id == ex.id)
-            # A gym set if there is one: it is the one to compare with.
-            .order_by(SetLog.travel, WorkoutSession.date.desc(), SetLog.set_index)
-        )
+        # The last gym session if there is one: it is the one to compare with.
+        last = last_sets(db, ex.id, Date.max) or last_sets(db, ex.id, Date.max, travel=True)
         out.append(
             {
                 "id": ex.id,
@@ -1012,9 +1049,8 @@ def library(db: DB) -> dict:
                     "reason": ex.exclusion.reason,
                     "revisit": ex.exclusion.revisit,
                 },
-                "last": None
-                if top is None
-                else {"w": top.weight_lb, "r": top.reps, "s": top.seconds},
+                "last": last[0] if last else None,
+                "last_sets": last,  # set by set, to prefill an exercise added to today
             }
         )
     return {"version": version.label if version else None, "exercises": out}

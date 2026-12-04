@@ -29,6 +29,7 @@ export const BLOCKS = {
   forearm: 'Forearm block',
   cardio: 'Cardio',
   cooldown: 'Cool-down',
+  added: 'Added today',
   circuit: 'Main circuit', // the travel routine's main block
 };
 
@@ -256,7 +257,7 @@ export async function loadLibrary(lastText) {
       assisted: e.assisted,
       measure: e.measure,
       perSide: e.per_side,
-      last: e.last ? [{ w: e.last.w ?? 0, r: e.last.r, s: e.last.s }] : [],
+      last: (e.last_sets ?? (e.last ? [e.last] : [])).map((s) => ({ w: s.w ?? 0, r: s.r, s: s.s })),
     };
     return {
       ...ex,

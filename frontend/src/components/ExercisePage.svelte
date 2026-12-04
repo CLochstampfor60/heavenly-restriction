@@ -1,4 +1,5 @@
 <script>
+  import { tick } from 'svelte';
   // One exercise's page in the pager: header, pinned note, set rows, and the logging bar.
   import Icon from './Icon.svelte';
   import IntervalTimer from './IntervalTimer.svelte';
@@ -12,6 +13,7 @@
     activeIndex,
     addSet,
     blockLabel,
+    canRemoveExercise,
     canRemoveSet,
     circuit,
     clock,
@@ -27,6 +29,7 @@
     planText,
     plannedSets,
     priorFor,
+    removeExercise,
     removeSet,
     skipSlot,
     undoSkip,
@@ -123,6 +126,12 @@
     }
   }
 
+  async function remove() {
+    replace('/log/add');
+    await tick(); // this page is no longer the current one
+    removeExercise(slotId);
+  }
+
   function openStop() {
     symptom = null;
     stopNote = '';
@@ -182,7 +191,11 @@
         <span class="hr-chip"><Icon name="skip" />Skipped</span>
       {/if}
       <span class="small muted hr-num">{logged} of {planned} {word}s</span>
-      {#if !slot.doneAs}
+      {#if canRemoveExercise(slot)}
+        <button class="hr-btn hr-btn--secondary hr-btn--compact exh-action" aria-label="Remove {ex.name} from today" onclick={remove}>
+          <Icon name="minus" />Remove
+        </button>
+      {:else if !slot.doneAs}
         <button class="hr-btn hr-btn--secondary hr-btn--compact exh-action" onclick={() => openSwap(slotId)}>
           <Icon name="swap" />Swap
         </button>

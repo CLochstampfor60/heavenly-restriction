@@ -15,6 +15,9 @@ import {
   pageList,
   axisDomain,
   circuitPhases,
+  isAddedId,
+  nextAddedId,
+  placeAdded,
   phaseAt,
   isTravelId,
   nextStation,
@@ -466,4 +469,20 @@ test('interval timer: starts at any movement and round, and is read from the clo
   assert.deepEqual(at(44.2), ['work', 1]);
   assert.deepEqual(at(50), ['rest', 15]);
   assert.equal(at(1000), null); // long after the end
+});
+
+test('added exercises: their keys, and their place before the cool-down and Later', () => {
+  assert.deepEqual(['A-1', 'T-A-2', '1A', 'T-1', 'CD'].filter(isAddedId), ['A-1', 'T-A-2']);
+  assert.equal(nextAddedId(['1', 'CD']), 'A-1');
+  assert.equal(nextAddedId(['1', 'A-1', 'T-A-4'], true), 'T-A-5');
+  const row = (id, block = 'main', later = false) => ({ id, block, later });
+  assert.deepEqual(placeAdded([row('1'), row('CD', 'cooldown'), row('A-1', 'added')]), ['1', 'A-1', 'CD']);
+  assert.deepEqual(placeAdded([row('2'), row('1', 'main', true), row('A-1', 'added')]), ['2', 'A-1', '1']);
+  assert.deepEqual(placeAdded([row('1'), row('A-1', 'added')]), ['1', 'A-1']);
+});
+
+test('the pager has its Add page last before cardio, or last when there is no cardio', () => {
+  const rows = [{ id: '1', block: 'main' }, { id: 'CD', block: 'cooldown' }];
+  assert.deepEqual(pageList(rows, [{ id: 'cardio1' }], true).map((p) => p.id), ['1', 'add', 'cardio1', 'CD']);
+  assert.deepEqual(pageList(rows.slice(0, 1), [], true).map((p) => p.id), ['1', 'add']);
 });

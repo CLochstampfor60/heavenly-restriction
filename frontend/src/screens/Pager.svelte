@@ -4,6 +4,7 @@
   // (#/log/<id>) is the current page, replaced rather than pushed, so Home and the back gesture
   // both return to Today in one step from any page, with any sheet open.
   import { untrack } from 'svelte';
+  import AddPage from '../components/AddPage.svelte';
   import ExercisePage from '../components/ExercisePage.svelte';
   import Icon from '../components/Icon.svelte';
   import ItemPage from '../components/ItemPage.svelte';
@@ -16,6 +17,9 @@
 
   const list = $derived(pages());
   const index = $derived(Math.max(0, list.findIndex((p) => p.id === id)));
+  // The page to add an exercise is not one of the day's exercises: not counted, not in the list.
+  const counted = $derived(list.filter((p) => p.kind !== 'add'));
+  const number = $derived(counted.indexOf(list[index]) + 1);
   // The current page and its neighbors are rendered; keyed, so a page keeps its typed values
   // while it slides in and out.
   const shown = $derived(list.slice(Math.max(0, index - 1), index + 2));
@@ -104,9 +108,9 @@
     }
   }
 
-  function jump(k) {
+  function jump(page) {
     listOpen = false;
-    goTo(k);
+    replace(`/log/${page.id}`);
   }
 
   // The route can also change from outside (back or forward); drop any half-finished drag.
@@ -139,11 +143,11 @@
       </button>
       <button
         class="pager-count hr-num"
-        aria-label="Exercise {index + 1} of {list.length}. Show all exercises"
+        aria-label="{number ? `Exercise ${number} of ${counted.length}` : 'Add exercise'}. Show all exercises"
         aria-haspopup="dialog"
         onclick={() => (listOpen = true)}
       >
-        {index + 1} of {list.length}
+        {number ? `${number} of ${counted.length}` : 'Add'}
       </button>
       <button class="hr-icon-btn" aria-label="Next exercise" disabled={index === list.length - 1} onclick={() => goTo(index + 1)}>
         <Icon name="chevron-right" />
@@ -169,7 +173,9 @@
         {@const current = page.id === list[index].id}
         {@const info = pageInfo(page)}
         <section class="pager-page" aria-label={info.name} aria-hidden={!current} inert={!current}>
-          {#if info.item}
+          {#if page.kind === 'add'}
+            <AddPage />
+          {:else if info.item}
             <ItemPage {page} {current} />
           {:else}
             <ExercisePage slotId={page.id} {current} />
@@ -187,9 +193,9 @@
       <h2 class="hr-sheet__title">Today's exercises</h2>
     </div>
     <div class="stack">
-      {#each list as page, k (page.id)}
+      {#each counted as page, k (page.id)}
         {@const info = pageInfo(page)}
-        <button class="hr-sheet__option" aria-current={k === index ? 'page' : undefined} onclick={() => jump(k)}>
+        <button class="hr-sheet__option" aria-current={k + 1 === number ? 'page' : undefined} onclick={() => jump(page)}>
           <span class="jump-n hr-num" aria-hidden="true">
             {#if info.status === 'done'}<Icon name="check" />
             {:else if info.status === 'stopped'}<Icon name="stop" />
@@ -200,7 +206,7 @@
             <span class="option-name">{info.name}</span>
             <span class="meta">{statusText(info)}</span>
           </span>
-          {#if k === index}<span class="meta-strong">Here</span>{/if}
+          {#if k + 1 === number}<span class="meta-strong">Here</span>{/if}
         </button>
       {/each}
     </div>

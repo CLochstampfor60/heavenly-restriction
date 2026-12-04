@@ -76,6 +76,29 @@ export function statusAfterLog(sets) {
   return sets.some((s) => s.status === 'todo') ? 'active' : 'done';
 }
 
+// ---------- Exercises added to today ----------
+
+// Their slots have keys like "A-1", or "T-A-1" when added in travel mode (the server knows both).
+export function isAddedId(id) {
+  return /^(T-)?A-\d+$/.test(String(id));
+}
+
+// The key for the next one. `ids`: every slot of the day.
+export function nextAddedId(ids, travel = false) {
+  const used = ids.filter(isAddedId).map((id) => Number(String(id).split('-').at(-1)));
+  return `${travel ? 'T-' : ''}A-${Math.max(0, ...used) + 1}`;
+}
+
+// Added exercises go at the end of the lifting list: before the cool-down and anything moved to
+// Later. `rows`: [{ id, block, later }] in order; returns ids.
+export function placeAdded(rows) {
+  const rest = rows.filter((r) => !isAddedId(r.id));
+  const at = rest.findIndex((r) => r.later || r.block === 'cooldown');
+  const added = rows.filter((r) => isAddedId(r.id));
+  rest.splice(at === -1 ? rest.length : at, 0, ...added);
+  return rest.map((r) => r.id);
+}
+
 // ---------- Travel mode ----------
 
 // Slots of the travel routine have keys like "T-1", "T-W2" (the server uses the same prefix).
@@ -150,11 +173,15 @@ export function phaseAt(phases, ms) {
 // The pager's pages in Today's order: each slot of day.order, with the cardio entries placed
 // after the forearm block, before the cool-down and anything moved to Later (as Today shows it).
 // `rows`: [{ id, block, later }] in day.order; `cardio`: [{ id }].
-export function pageList(rows, cardio = []) {
+// `add`: a page to add an exercise, the last one before cardio.
+export function pageList(rows, cardio = [], add = false) {
   const out = [];
-  let placed = !cardio.length;
+  let placed = false;
   const place = () => {
-    if (!placed) out.push(...cardio.map((c) => ({ kind: 'cardio', id: c.id })));
+    if (!placed) {
+      if (add) out.push({ kind: 'add', id: 'add' });
+      out.push(...cardio.map((c) => ({ kind: 'cardio', id: c.id })));
+    }
     placed = true;
   };
   for (const r of rows) {

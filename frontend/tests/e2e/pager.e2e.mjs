@@ -1222,3 +1222,69 @@ test('Travel sets are marked travel on the calendar and the card, and are never 
   assert.equal(await page.locator('.lift-row', { hasText: 'Backpack Row' }).count(), 0);
   assert.deepEqual(errors, []);
 });
+
+// ---------- Add an exercise to today ----------
+
+const addSheet = (page) => page.getByRole('dialog', { name: 'Add exercise' });
+
+async function addFromToday(page, name) {
+  await page.getByRole('button', { name: 'Add exercise' }).click();
+  await addSheet(page).getByRole('searchbox').fill(name);
+  await addSheet(page).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+  await addSheet(page).waitFor({ state: 'detached' });
+}
+
+test('Add exercise on Today: joins the list before cardio, is logged offline and survives a reload', async () => {
+  const { context, page, errors } = await phone();
+  await addFromToday(page, 'Leg Press');
+  const list = await names(page);
+  assert.equal(list.at(-2), 'Leg Press'); // then cardio
+  await page.getByText('Added today', { exact: true }).waitFor();
+  await page.locator('.hr-exrow', { hasText: 'Leg Press' }).locator('.exrow-open').click();
+  const here = visible(page);
+  await here.getByText('0 of 1 sets').waitFor(); // as many as last time
+  await here.getByRole('button', { name: 'Add set' }).click();
+  await here.getByRole('button', { name: 'Log set 1', exact: true }).click(); // last time's 230 x 12
+  await here.getByText('1 of 2 sets').waitFor();
+  assert.equal(await here.getByRole('button', { name: /^Remove Leg Press/ }).count(), 0);
+  await page.waitForTimeout(300);
+  await context.setOffline(false);
+  await page.reload();
+  await visible(page).getByText('1 of 2 sets').waitFor();
+  assert.deepEqual((await visible(page).locator('.hr-set--done .hr-set__v').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')), ['230lb', '12reps']);
+  assert.deepEqual(errors, []);
+});
+
+test('Add exercise in the pager: the last page before cardio; 3 sets the first time; Remove while nothing is logged', async () => {
+  const { page, errors } = await phone();
+  await page.goto(`${BASE}/#/log/s6`);
+  await page.getByRole('button', { name: 'Next exercise' }).click();
+  assert.equal(await hash(page), '#/log/add');
+  assert.equal(await count(page), 'Add');
+  await visible(page).getByRole('button', { name: 'Add exercise' }).click();
+  await addSheet(page).getByRole('searchbox').fill('band row');
+  await addSheet(page).getByRole('button', { name: /^Band Row/ }).click();
+  assert.equal(await hash(page), '#/log/A-1');
+  assert.equal(await count(page), '7 of 8');
+  await visible(page).getByText('0 of 3 sets').waitFor();
+  await visible(page).getByRole('button', { name: 'Remove Band Row from today' }).click();
+  await page.waitForFunction(() => document.querySelector('.pager-count').innerText === 'Add');
+  await page.getByRole('link', { name: 'Today', exact: true }).click();
+  assert.equal((await names(page)).includes('Band Row'), false);
+  // And from Today's own row.
+  await addFromToday(page, 'Band Row');
+  await page.getByRole('button', { name: 'Remove Band Row from today' }).click();
+  assert.equal((await names(page)).includes('Band Row'), false);
+  assert.deepEqual(errors, []);
+});
+
+test('Add exercise hides what today already has, and excluded ones', async () => {
+  const { page, errors } = await phone();
+  await page.getByRole('button', { name: 'Add exercise' }).click();
+  const box = addSheet(page).getByRole('searchbox');
+  await box.fill('lat pulldown');
+  await addSheet(page).getByText('No exercise matches.').waitFor();
+  await box.fill('');
+  await addSheet(page).getByRole('button', { name: /^Back/ }).waitFor(); // regions
+  assert.deepEqual(errors, []);
+});

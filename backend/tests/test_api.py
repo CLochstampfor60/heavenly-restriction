@@ -333,3 +333,40 @@ def test_stopping_again_replaces_the_stop(client) -> None:
     stops = plan(client)["session"]["stops"]
     assert len(stops) == 1 and stops[0]["set_index"] == 2 and stops[0]["symptom"] == "Dull ache"
     assert slot_status(client) == "stopped"
+
+
+def test_an_added_exercise_is_kept_with_the_day_and_logs_like_any_other(client) -> None:
+    other = client.get("/api/exercises").json()["exercises"][0]["id"]
+    order = client.put(f"/api/sessions/{MON}", json={}).json()["order"]
+    state = {
+        "slots": {"A-1": {"status": "todo", "swapped_to": other, "planned_sets": 3}},
+        "order": [*order, "A-1"],
+        "added": ["A-1"],
+    }
+    s = client.put(f"/api/sessions/{MON}", json=state).json()
+    assert s["order"] == [*order, "A-1"]
+    assert s["slots"]["A-1"]["swapped_to"] == other and s["slots"]["A-1"]["planned_sets"] == 3
+    log(client, MON, "A-1", other, 0, w=50, r=10)
+    # Logged: it stays, even for a phone that does not list it.
+    s = client.put(f"/api/sessions/{MON}", json={"added": []}).json()
+    assert "A-1" in s["order"]
+    client.delete(f"/api/sessions/{MON}/sets/{s['sets'][0]['client_id']}")
+    assert "A-1" in client.put(f"/api/sessions/{MON}", json={}).json()["order"]  # older app
+    assert "A-1" not in client.put(f"/api/sessions/{MON}", json={"added": []}).json()["order"]
+
+
+def test_a_set_may_arrive_before_the_exercise_it_was_added_for(client) -> None:
+    other = client.get("/api/exercises").json()["exercises"][0]["id"]
+    log(client, MON, "A-1", other, 0, w=50, r=10)
+    session = client.get("/api/today", params={"date": MON.isoformat()}).json()["session"]
+    assert session["slots"]["A-1"]["swapped_to"] == other
+    body = {"client_id": "n", "slot_key": "nope", "exercise_id": other, "set_index": 0}
+    assert client.post(f"/api/sessions/{MON}/sets", json=body).status_code == 404
+
+
+def test_the_library_gives_every_set_of_last_time(client) -> None:
+    ex = client.get("/api/exercises").json()["exercises"][0]["id"]
+    log(client, MON, "A-1", ex, 0, w=50, r=10)
+    log(client, MON, "A-1", ex, 1, w=55, r=8)
+    row = next(e for e in client.get("/api/exercises").json()["exercises"] if e["id"] == ex)
+    assert [s["w"] for s in row["last_sets"]] == [50, 55] and row["last"]["w"] == 50

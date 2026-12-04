@@ -9,6 +9,7 @@
   import { source } from '../stores/source.svelte.js';
   import {
     blockLabel,
+    canRemoveExercise,
     circuit,
     day,
     exerciseFor,
@@ -28,6 +29,7 @@
     planTitle,
     requiredIds,
     plannedSets,
+    removeExercise,
     rotates,
     setWord,
     slotNote,
@@ -37,6 +39,7 @@
     toggleShort,
     toggleTravel,
     traveling,
+    ui,
     undoStop,
   } from '../stores/workout.svelte.js';
 
@@ -55,13 +58,15 @@
   );
   const brought = $derived(Object.keys(day.gear).filter((g) => day.gear[g]));
 
-  // Program order by block; cardio goes after the forearm block, before the cool-down; anything
-  // moved to Later comes last.
+  // Program order by block; Add exercise, then cardio, go after the forearm block, before the
+  // cool-down; anything moved to Later comes last.
   const groups = $derived.by(() => {
     const out = [];
-    let cardioPlaced = !cardio.length;
+    let cardioPlaced = false;
     const placeCardio = () => {
-      if (!cardioPlaced) out.push({ key: 'cardio', label: blockLabel('cardio'), ids: [] });
+      if (cardioPlaced) return;
+      out.push({ key: 'add', label: 'Add exercise', ids: [] });
+      if (cardio.length) out.push({ key: 'cardio', label: blockLabel('cardio'), ids: [] });
       cardioPlaced = true;
     };
     for (const id of ids) {
@@ -203,6 +208,11 @@
     </section>
 
     {#each groups as group (group.key)}
+      {#if group.key === 'add'}
+        <button class="hr-btn hr-btn--secondary hr-btn--compact" onclick={() => (ui.adding = true)}>
+          <Icon name="plus" />Add exercise
+        </button>
+      {:else}
       <section class="stack" aria-label={group.label}>
         <span class="hr-eyebrow block-head">
           {group.label}{group.key === 'main' && travel && circuit() ? ` · ${circuit().rounds} rounds` : ''}
@@ -263,12 +273,17 @@
                 <button class="hr-btn hr-btn--secondary hr-btn--compact exrow-undo" onclick={() => undoStop(id)}>Undo stop</button>
               {:else}
                 <span class="hr-exrow__actions">
-                  {#if !slot.plan.optional && !slot.later}
+                  {#if canRemoveExercise(slot)}
+                    <button class="hr-icon-btn" aria-label="Remove {ex.name} from today" onclick={() => removeExercise(id)}>
+                      <Icon name="minus" />
+                    </button>
+                  {/if}
+                  {#if !slot.plan.optional && !slot.later && !slot.plan.added}
                     <button class="hr-icon-btn muted" aria-label="Do {ex.name} later" onclick={() => later(id)}>
                       <Icon name="later" />
                     </button>
                   {/if}
-                  {#if !slot.doneAs}
+                  {#if !slot.doneAs && !slot.plan.added}
                     <button class="hr-icon-btn" aria-label="Swap {ex.name}" onclick={() => openSwap(id)}>
                       <Icon name="swap" />
                     </button>
@@ -279,6 +294,7 @@
           {/each}
         </div>
       </section>
+      {/if}
     {/each}
     {#if travel}
       <p class="meta hint">One set of each, then start the next round. Tap any movement to log it. Switch Travel off to get your gym workout back; nothing logged is lost.</p>

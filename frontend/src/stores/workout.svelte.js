@@ -11,12 +11,15 @@ import {
   dedupeSwapGroups,
   firstUnfinished,
   fitSets,
+  isAddedId,
   isLogged,
   isTravelId,
+  nextAddedId,
   nextSetIndex,
   nextStation,
   openAtFinish,
   pageList,
+  placeAdded,
   placeholderFor,
   reopenSets,
   roundOf,
@@ -67,26 +70,49 @@ export const day = $state({
 export const rest = $state({ running: false, endsAt: 0, total: 0, now: Date.now(), buzzed: false });
 // The travel circuit's interval timer: when it started and was paused (ms), and its phases.
 export const interval = $state({ startedAt: null, pausedAt: null, phases: [], now: Date.now() });
-export const ui = $state({ swapFor: null, banner: null });
+export const ui = $state({ swapFor: null, adding: false, banner: null });
+
+function blankSlot(p) {
+  return {
+    id: p.id,
+    exerciseId: p.exercise,
+    plan: { ...p },
+    status: 'todo',
+    swappedTo: null,
+    // The exercise actually done; fixed once the first set is logged.
+    doneAs: null,
+    later: false,
+    // Today's planned set count after "+ Add set" / "Remove set"; null = the program's.
+    planned: null,
+    sets: Array.from({ length: p.loggable ? p.sets : 0 }, () => ({ status: 'todo' })),
+  };
+}
+
+// A slot for an exercise added to today: no target of its own, `sets` sets to start with.
+function addedSlot(id, exercise, sets) {
+  const slot = blankSlot({
+    id,
+    exercise,
+    added: true,
+    alt: null,
+    block: 'added',
+    code: '+',
+    optional: false,
+    loggable: true,
+    sets,
+    setsMin: 1,
+    setsText: String(sets),
+    target: { measure: null, min: null, max: null, perSide: false, text: '' },
+    rest: null,
+    notes: [],
+  });
+  slot.planned = sets; // kept with the session, like any other change to today's set count
+  return slot;
+}
 
 function blankDay() {
-  const slots = {};
   const planned = [...PROGRAM.slots, ...(PROGRAM.travel?.slots ?? [])];
-  for (const p of planned) {
-    slots[p.id] = {
-      id: p.id,
-      exerciseId: p.exercise,
-      plan: { ...p },
-      status: 'todo',
-      swappedTo: null,
-      // The exercise actually done; fixed once the first set is logged.
-      doneAs: null,
-      later: false,
-      // Today's planned set count after "+ Add set" / "Remove set"; null = the program's.
-      planned: null,
-      sets: Array.from({ length: p.loggable ? p.sets : 0 }, () => ({ status: 'todo' })),
-    };
-  }
+  const slots = Object.fromEntries(planned.map((p) => [p.id, blankSlot(p)]));
   return {
     programKey: `${PROGRAM.version}/${PROGRAM.dayKey ?? PROGRAM.name}`,
     order: planned.map((p) => p.id),
@@ -146,7 +172,14 @@ function sessionRow() {
     slots: Object.fromEntries(
       Object.values(day.slots).map((s) => [
         s.id,
-        { status: s.status, swappedTo: s.swappedTo, doneAs: s.doneAs, later: s.later, planned: s.planned },
+        {
+          status: s.status,
+          swappedTo: s.swappedTo,
+          doneAs: s.doneAs,
+          later: s.later,
+          planned: s.planned,
+          ...(s.plan.added ? { exercise: s.exerciseId } : {}),
+        },
       ]),
     ),
     rest: { running: rest.running, endsAt: rest.endsAt, total: rest.total },
@@ -157,7 +190,7 @@ function sessionRow() {
 // Travel slots are sent only when travel mode is on or was used today, so a gym day's session
 // stays just the gym day's.
 function sent(id) {
-  return !isTravelId(id) || traveling() || day.slots[id].status !== 'todo' || day.slots[id].doneAs != null;
+  return isAddedId(id) || !isTravelId(id) || traveling() || day.slots[id].status !== 'todo' || day.slots[id].doneAs != null;
 }
 
 // What the server keeps of the session-level state.
@@ -172,10 +205,11 @@ function serverState() {
     finished_at: day.finishedAt,
     short: day.short,
     order: day.order.filter(sent),
+    added: day.order.filter(isAddedId),
     slots: Object.fromEntries(
       Object.values(day.slots).filter((s) => sent(s.id)).map((s) => [
         s.id,
-        { status: s.status, swapped_to: s.swappedTo, done_as: s.doneAs, later: s.later, planned_sets: s.planned },
+        { status: s.status, swapped_to: s.plan.added ? s.exerciseId : s.swappedTo, done_as: s.doneAs, later: s.later, planned_sets: s.planned },
       ]),
     ),
   };
@@ -230,6 +264,9 @@ onResult('set', (reply) => {
 });
 
 function restore(session, sets, stops) {
+  for (const [id, meta] of Object.entries(session.slots)) {
+    if (isAddedId(id) && meta.exercise != null) day.slots[id] = addedSlot(id, meta.exercise, meta.planned ?? 3);
+  }
   // Slots the saved copy does not know yet (a routine imported since) go last.
   const order = session.order.filter((id) => day.slots[id]);
   Object.assign(day, {
@@ -241,7 +278,7 @@ function restore(session, sets, stops) {
     startedAt: session.startedAt ?? null,
     finishedAt: session.finishedAt ?? null,
   });
-  for (const [id, meta] of Object.entries(session.slots)) {
+  for (const [id, { exercise, ...meta }] of Object.entries(session.slots)) {
     if (day.slots[id]) Object.assign(day.slots[id], meta);
   }
   for (const c of day.cardio) {
@@ -299,6 +336,7 @@ function fromServer(s) {
       later: v.later,
       planned: v.planned_sets ?? null,
     };
+    if (isAddedId(key)) Object.assign(slots[key], { swappedTo: null, exercise: v.swapped_to });
   }
   const sets = s.sets.map((x) => ({
     id: x.client_id,
@@ -363,6 +401,7 @@ export async function loadToday() {
         server.short ||
         server.rest_timer ||
         server.started_at ||
+        server.order.some(isAddedId) ||
         Object.keys(server.cardio_log ?? {}).length ||
         Object.keys(server.cardio ?? {}).length)
     ) {
@@ -436,9 +475,10 @@ export function toggleShort() {
 export function order() {
   const rows = day.order.map((id) => {
     const slot = day.slots[id];
-    return { id, short: slot.plan.short, begun: slot.status !== 'todo' || slot.doneAs != null };
+    return { id, short: slot.plan.short || slot.plan.added, begun: slot.status !== 'todo' || slot.doneAs != null };
   });
-  return visibleIds(rows, { travel: traveling(), short: day.short });
+  const ids = visibleIds(rows, { travel: traveling(), short: day.short });
+  return placeAdded(ids.map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })));
 }
 
 // Cardio belongs to the gym day.
@@ -457,7 +497,7 @@ export function circuit() {
 
 // A movement of the travel circuit: its sets are rounds.
 export function inCircuit(slot) {
-  return isTravelId(slot.id) && slot.plan.loggable;
+  return isTravelId(slot.id) && slot.plan.loggable && !slot.plan.added;
 }
 
 export function setWord(slot) {
@@ -526,6 +566,7 @@ export function measureFor(slot, k = null) {
 // The plan's target for set k, or null when a substitute is being done.
 export function targetFor(slot, k = null) {
   if (rotates(slot)) return roundOf(slot.plan.rotation, k ?? activeIndex(slot)).target;
+  if (slot.plan.added) return null;
   const id = exerciseFor(slot).id;
   return id === slot.exerciseId || id === slot.plan.alt ? slot.plan.target : null;
 }
@@ -546,6 +587,7 @@ export function targetText(plan) {
 export function planText(slot) {
   const p = slot.plan;
   if (!p.loggable) return p.setsText ?? '';
+  if (p.added) return `${plannedSets(slot)} ${plannedSets(slot) === 1 ? 'set' : 'sets'}`;
   if (rotates(slot)) return `${p.sets} rounds, varied`;
   return `${range(p.setsMin, p.sets)} × ${targetText(p)}`;
 }
@@ -622,7 +664,7 @@ export function dayStatus() {
   if (all.some(hasStop)) return 'stop';
   const ended = [false, true].some((travel) => {
     const slots = all.filter(
-      (s) => isTravelId(s.id) === travel && s.plan.loggable && !s.plan.optional && (!travel || !day.short || s.plan.short),
+      (s) => isTravelId(s.id) === travel && !s.plan.added && s.plan.loggable && !s.plan.optional && (!travel || !day.short || s.plan.short),
     );
     const begun = !travel || all.some((s) => isTravelId(s.id) && s.status !== 'todo');
     return begun && slots.length > 0 && (day.finished || slots.every((s) => ENDED.includes(s.status)));
@@ -698,7 +740,7 @@ export function pickFromLibrary(row) {
 // that, a placeholder, so the page still opens and its logged sets still show.
 async function fillMissingExercises() {
   const missing = Object.values(day.slots)
-    .flatMap((s) => [s.swappedTo, s.doneAs])
+    .flatMap((s) => [s.swappedTo, s.doneAs, s.plan.added ? s.exerciseId : null])
     .filter((id) => id != null && !CATALOG[id]);
   if (!missing.length) return;
   try {
@@ -711,19 +753,49 @@ async function fillMissingExercises() {
   for (const id of missing) CATALOG[id] ??= catalogFromLibrary({ id, name: 'Exercise not loaded yet', regionName: 'Other' });
 }
 
+// ---------- Add an exercise to today ----------
+
+// From the library, for today only: the program is unchanged. As many sets as last time (3 the
+// first time), logged and synced like any other. Returns the new slot's id.
+export function addExercise(row) {
+  CATALOG[row.id] ??= catalogFromLibrary(row);
+  const id = nextAddedId(day.order, traveling());
+  const ex = CATALOG[row.id];
+  const last = traveling() ? ex.lastTravel : ex.last;
+  day.slots[id] = addedSlot(id, row.id, last?.length || 3);
+  day.order = [...day.order, id];
+  ui.adding = false;
+  if (!source.demo) ensureExercise(row.id).catch(() => {});
+  return id;
+}
+
+// Only while nothing is logged on it (a stop counts as logged).
+export function canRemoveExercise(slot) {
+  return !!slot.plan.added && slot.doneAs == null;
+}
+
+export function removeExercise(slotId) {
+  if (!canRemoveExercise(day.slots[slotId])) return;
+  day.order = day.order.filter((id) => id !== slotId);
+  delete day.slots[slotId];
+}
+
 // ---------- Pager ----------
 
-// Every page of today's pager, in Today's order: [{ kind: 'slot' | 'cardio', id }].
+// Every page of today's pager, in Today's order: [{ kind: 'slot' | 'add' | 'cardio', id }].
 export function pages() {
   return pageList(
     order().map((id) => ({ id, block: day.slots[id].plan.block, later: day.slots[id].later })),
     todayCardio(),
+    true,
   );
 }
 
 // What a page is: its name, status and whether it is optional. `item` is true for pages that
 // are ticked Done / Skipped rather than logged set by set (warm-up, cool-down, cardio).
 export function pageInfo(page) {
+  // Never where Continue goes, never counted.
+  if (page.kind === 'add') return { name: 'Add exercise', status: 'skipped', optional: true, item: true };
   if (page.kind === 'cardio') {
     const c = day.cardio.find((x) => x.id === page.id);
     return { name: c.mode, status: c.status, optional: false, item: true, cardio: c };
