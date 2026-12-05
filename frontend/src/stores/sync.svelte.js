@@ -1,37 +1,33 @@
-// Server sync. Every write lands in IndexedDB first; the outbox then sends it to the API in
-// order. With no signal the outbox waits and retries when the phone is back online.
+// Server sync. Every change is stored in IndexedDB, with its entry in the outbox, before it is shown
+// (commit.svelte.js); the outbox then sends it to the API in order. With no signal the outbox waits
+// and retries when the phone is back online, or at the next start.
 import { db } from '../db.js';
 import { outboxDisposition, queueCounts } from '../logic.js';
 import { isDemo } from '../mode.js';
 
 // pending: every change made here that the server has not confirmed, of any kind; pendingSets: how
-// many of them are logged sets. A change counts from the moment enqueue() is called, not from when it
-// is stored, so one that cannot be stored or is refused can never look saved.
-// failed: those that hit a problem (refused, or this phone could not store them). Still in `pending`.
+// many of them are logged sets.
+// failed: those the server refused. Still in `pending`.
 // authRequired: the server answered 401, so the queue is paused until you sign in.
 export const sync = $state({ pending: 0, pendingSets: 0, offline: false, authRequired: false, failed: 0 });
 
-const held = []; // not in the outbox yet, in order: on their way there, or it would not take them
-const refused = new Set(); // refused this run: outbox seq, or the held entry itself; tried again next start
+const refused = new Set(); // outbox seq of what was refused this run; tried again at the next start
 const others = []; // functions counting changes that are not queued yet on purpose (an Undo window)
 let stored = []; // the outbox, as last read
-let storeFailed = false;
 let problems = 0; // changes that could not even be read to send them (resend.js)
 
-function count() {
-  const all = queueCounts([...stored, ...held]);
+export function count() {
+  const all = queueCounts(stored);
   sync.pending = all.total + problems + others.reduce((n, waiting) => n + waiting(), 0);
   sync.pendingSets = all.sets;
-  sync.failed = problems + refused.size + (storeFailed ? held.filter((e) => !refused.has(e)).length : 0);
+  sync.failed = problems + refused.size;
 }
 
 export async function recount() {
   if (isDemo()) return;
   try {
     stored = await db.outbox.toArray();
-    for (const key of refused) {
-      if (typeof key === 'number' && !stored.some((e) => e.seq === key)) refused.delete(key); // replaced by a newer one
-    }
+    for (const seq of refused) if (!stored.some((e) => e.seq === seq)) refused.delete(seq); // replaced by a newer one
   } catch {
     // IndexedDB unavailable: keep the last counts
   }
@@ -48,9 +44,9 @@ export function reportProblem() {
   count();
 }
 
-// Is a change with this `coalesce` key still waiting?
-export async function isWaiting(coalesce) {
-  return held.some((e) => e.coalesce === coalesce) || (await db.outbox.filter((e) => e.coalesce === coalesce).count()) > 0;
+// Is a change with this `coalesce` key still waiting (other than the entry `except`)?
+export async function isWaiting(coalesce, except = null) {
+  return (await db.outbox.filter((e) => e.coalesce === coalesce && e.seq !== except).count()) > 0;
 }
 
 const handlers = {};
@@ -101,71 +97,20 @@ export function onResult(kind, fn) {
   handlers[kind] = fn;
 }
 
-// Writes to the outbox, in call order; syncNow() waits for them.
-let queued = Promise.resolve();
-
-// `coalesce`: a later entry with the same key replaces an unsent earlier one.
-export function enqueue(entry) {
-  if (isDemo()) return Promise.resolve();
-  // A plain copy, taken now, of exactly what is sent: IndexedDB refuses Svelte's state objects.
-  held.push(JSON.parse(JSON.stringify(entry)));
-  count();
-  queued = queued.then(store);
-  return queued;
-}
-
-// Moves held changes to the outbox. One it will not take is sent straight from memory, after
-// everything stored before it.
-async function store() {
-  for (let k = 0; k < held.length; ) {
-    const entry = held[k];
-    if (refused.has(entry)) {
-      k += 1;
-      continue;
-    }
-    try {
-      await db.transaction('rw', db.outbox, async () => {
-        if (entry.coalesce) await db.outbox.filter((e) => e.coalesce === entry.coalesce).delete();
-        await db.outbox.add(entry);
-      });
-      storeFailed = false;
-    } catch (error) {
-      console.warn('Could not store a change for the server; sending it directly.', error);
-      storeFailed = true;
-      await run();
-      const result = await send(entry);
-      if (result === 'keep') break;
-      if (result === 'refused') {
-        refused.add(entry);
-        continue;
-      }
-    }
-    held.splice(k, 1);
-  }
-  await recount();
-  run();
-}
-
 let running = null;
 
-function run() {
+// Sends queued changes in order. Calls made while a run is in progress share that run.
+export function run() {
+  if (isDemo()) return Promise.resolve();
   running ??= drain().finally(() => (running = null));
   return running;
-}
-
-// Sends queued changes in order. Calls made while a run is in progress share that run.
-export async function flush() {
-  if (isDemo()) return;
-  if (held.length) await (queued = queued.then(store));
-  await run();
 }
 
 // Forces a sync now (Finish workout) and reports what is still waiting.
 export async function syncNow() {
   if (isDemo()) return { total: 0, sets: 0, offline: false, failed: 0 };
-  await queued;
-  await flush();
-  await flush(); // anything queued while the first run was finishing
+  await run();
+  await run(); // anything queued while the first run was finishing
   return { total: sync.pending, sets: sync.pendingSets, offline: sync.offline, failed: sync.failed };
 }
 
@@ -212,7 +157,7 @@ async function drain() {
 
 export function startSync() {
   if (isDemo()) return;
-  window.addEventListener('online', flush);
-  setInterval(() => sync.pending && !sync.authRequired && flush(), 30000);
-  recount().then(flush);
+  window.addEventListener('online', run);
+  setInterval(() => sync.pending && !sync.authRequired && run(), 30000);
+  recount().then(run);
 }

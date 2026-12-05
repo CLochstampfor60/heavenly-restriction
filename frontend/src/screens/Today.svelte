@@ -121,13 +121,15 @@
     confirm = null;
     finishText = 'Saving…';
     const result = await finishAndSync();
-    finishText = source.demo ? 'Demo data: nothing is sent to the server.' : finishMessage(result);
+    if (!result) finishText = '';
+    else finishText = source.demo ? 'Demo data: nothing is sent to the server.' : finishMessage(result);
   }
 
-  function heroAction() {
+  async function heroAction() {
     if (!hero.slot) return askFinish();
-    markStarted(); // the workout's clock (automatic timing; nothing to enter)
-    go(`/log/${hero.slot}`);
+    const { slot } = hero;
+    // The workout's clock (automatic timing; nothing to enter).
+    if (await markStarted()) go(`/log/${slot}`);
   }
 
   const workoutTime = $derived(formatDuration(todaySeconds()));

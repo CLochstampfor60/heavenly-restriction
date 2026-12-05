@@ -10,7 +10,10 @@
 import Dexie from 'dexie';
 import { isDemo } from './mode.js';
 
-export const db = new Dexie(isDemo() ? 'heavenly-restriction' : 'heavenly-restriction-live');
+// strict: a write counts as done only once it is on disk, not just handed to the system.
+export const db = new Dexie(isDemo() ? 'heavenly-restriction' : 'heavenly-restriction-live', {
+  chromeTransactionDurability: 'strict',
+});
 
 db.version(1).stores({
   sessions: 'date',

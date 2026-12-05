@@ -62,14 +62,15 @@
   // worked out again), no dialog; an Undo toast for 5 s, after which the server is told.
   let toast = $state(null); // { id, text }
   let toastTimer;
-  function remove(s, x, k) {
-    deleteSet(x.id, s.date);
-    toast = { id: x.id, text: `Set ${k + 1} deleted · ${setText(ex, x)}, ${longDate(s.date)}` };
+  async function remove(s, x, k) {
+    const text = `Set ${k + 1} deleted · ${setText(ex, x)}, ${longDate(s.date)}`;
+    if (!(await deleteSet(x.id, s.date))) return;
+    toast = { id: x.id, text };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (toast = null), 5000);
   }
-  function undo() {
-    if (toast) undoDelete(toast.id);
+  async function undo() {
+    if (toast) await undoDelete(toast.id);
     toast = null;
     clearTimeout(toastTimer);
   }

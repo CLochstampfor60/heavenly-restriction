@@ -303,14 +303,12 @@
     logOpen = true;
   }
 
-  function saveLog() {
-    saveMetrics(logDate, bw, waist);
-    logOpen = false;
+  async function saveLog() {
+    if (await saveMetrics(logDate, bw, waist)) logOpen = false;
   }
 
-  function deleteLog() {
-    removeMetrics(logDate);
-    logOpen = false;
+  async function deleteLog() {
+    if (await removeMetrics(logDate)) logOpen = false;
   }
 
   const STATUS = {

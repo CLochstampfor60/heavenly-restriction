@@ -7,9 +7,11 @@
   // With nothing entered and nothing to offer (first log), the buttons start from 0.
   const current = $derived(value ?? placeholder ?? 0);
 
-  function typed(event) {
-    const v = Number.parseFloat(event.currentTarget.value);
-    onchange(Number.isNaN(v) ? null : Math.max(0, v));
+  async function typed(event) {
+    const input = event.currentTarget;
+    const v = Number.parseFloat(input.value);
+    const saved = await onchange(Number.isNaN(v) ? null : Math.max(0, v));
+    if (saved === false) input.value = value === null ? '' : fmt(value); // it could not be stored
   }
 </script>
 

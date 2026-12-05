@@ -8,9 +8,9 @@
 
   const listed = $derived(new Set(order().map((id) => String(exerciseFor(day.slots[id]).id))));
 
-  function pick(row) {
-    const id = addExercise(row);
-    if (location.hash.startsWith('#/log/')) replace(`/log/${id}`);
+  async function pick(row) {
+    const id = await addExercise(row);
+    if (id && location.hash.startsWith('#/log/')) replace(`/log/${id}`);
   }
 </script>
 

@@ -72,3 +72,13 @@ def test_a_set_without_a_phone_time_uses_the_server_clock(client) -> None:
     assert abs(datetime.fromisoformat(r.json()["logged_at"]) - datetime.now(UTC)) < timedelta(
         minutes=1
     )
+
+
+def test_a_finished_workout_without_times_is_left_out_of_the_durations(client) -> None:
+    """It counts as done, with its items open, and never shows as 0 minutes."""
+    r = client.put(f"/api/sessions/{MON}", json={"finished": True})
+    assert r.status_code == 200
+    assert r.json()["started_at"] is None and r.json()["finished_at"] is None
+    data = progress(client, MON)
+    assert data["durations"] == {}
+    assert next(w for w in data["week"] if w["date"] == MON.isoformat())["status"] == "done"

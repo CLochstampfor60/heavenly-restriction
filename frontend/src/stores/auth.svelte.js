@@ -3,6 +3,7 @@ import { canWipe, deviceName } from '../logic.js';
 import { isDemo } from '../mode.js';
 import { createPasskey, usePasskey } from '../webauthn.js';
 import { wipeLocalData } from './logout.js';
+import { inTurn } from './commit.svelte.js';
 import { api, HttpError, syncNow } from './sync.svelte.js';
 
 export const auth = $state({
@@ -70,8 +71,9 @@ export async function enrollToken(code) {
 // Sign out: send everything first and refuse while changes are waiting, unless told to discard
 // them. Then end the server session, wipe this phone's copy, and start over.
 export async function signOut({ discardUnsynced = false } = {}) {
+  await inTurn(() => {}); // a change being stored right now
   const left = await syncNow();
-  const waiting = left.total; // refused and unstored changes included
+  const waiting = left.total; // refused changes included
   if (!canWipe(waiting) && !discardUnsynced) return { signedOut: false, waiting };
   try {
     await post('/api/auth/logout');

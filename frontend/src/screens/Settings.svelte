@@ -9,6 +9,7 @@
   import { source } from '../stores/source.svelte.js';
   import { requestPersistence, storage } from '../stores/storage.svelte.js';
   import { auth, checkAuth, explain, signOut } from '../stores/auth.svelte.js';
+  import { change } from '../stores/commit.svelte.js';
   import { api, syncNow } from '../stores/sync.svelte.js';
 
   // ---------- Security (real mode) ----------
@@ -74,9 +75,11 @@
 
   // A choice made here is the newest one, so it also replaces today's on/off from the pager.
   function chooseRestMode(id) {
-    setRestMode(id);
-    day.restToday = null;
-    if (restMode() === 'off') skipRest(); // off means no countdown anywhere, now included
+    change(() => {
+      setRestMode(id);
+      day.restToday = null;
+      if (restMode() === 'off') skipRest(); // off means no countdown anywhere, now included
+    });
   }
 
   let routineBusy = $state(false);

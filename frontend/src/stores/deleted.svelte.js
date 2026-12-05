@@ -4,29 +4,35 @@
 // still waiting when the app closed is sent at the next launch.
 import { db } from '../db.js';
 import { isDemo } from '../mode.js';
-import { countAlso, enqueue, recount } from './sync.svelte.js';
+import { change, enqueue, track, write } from './commit.svelte.js';
+import { countAlso } from './sync.svelte.js';
 
 const KEY = 'deletedSets';
 // id -> { date, sent }: date is the session's date (the API path needs it).
 export const deleted = $state({ ids: {} });
+track(deleted);
 const timers = {};
 
 // Deleted here, not sent yet (the Undo window): counts as waiting.
 countAlso(() => Object.values(deleted.ids).filter((d) => !d.sent).length);
 
 function save() {
-  recount();
-  db.prefs.put({ key: KEY, value: $state.snapshot(deleted.ids) }).catch(() => {});
+  const value = $state.snapshot(deleted.ids);
+  write(() => db.prefs.put({ key: KEY, value }));
 }
 
+// Quiet: the deletion itself is stored already; if this fails it stays waiting and goes at the next start.
 function send(id) {
-  const entry = deleted.ids[id];
-  if (!entry || entry.sent) return;
-  if (!isDemo()) {
-    enqueue({ kind: 'delete-set', method: 'DELETE', path: `/api/sets/${encodeURIComponent(id)}` });
-  }
-  deleted.ids[id] = { ...entry, sent: true };
-  save();
+  return change(
+    () => {
+      const entry = deleted.ids[id];
+      if (!entry || entry.sent) return;
+      enqueue({ kind: 'delete-set', method: 'DELETE', path: `/api/sets/${encodeURIComponent(id)}` });
+      deleted.ids[id] = { ...entry, sent: true };
+      save();
+    },
+    { quiet: true },
+  );
 }
 
 export async function loadDeleted() {
@@ -42,18 +48,24 @@ export async function loadDeleted() {
 export const isDeleted = (id) => id in deleted.ids;
 
 // Hides the set everywhere now; tells the server when the Undo window ends.
-export function deleteSet(id, date, undoMs = 5000) {
-  deleted.ids[id] = { date, sent: false };
-  save();
+export async function deleteSet(id, date, undoMs = 5000) {
+  const saved = await change(() => {
+    deleted.ids[id] = { date, sent: false };
+    save();
+  });
+  if (!saved) return false;
   clearTimeout(timers[id]);
   timers[id] = setTimeout(() => send(id), undoMs);
+  return true;
 }
 
 // Undo, within the window: nothing was sent, so the set simply comes back.
-export function undoDelete(id) {
-  if (deleted.ids[id]?.sent) return false;
-  clearTimeout(timers[id]);
-  delete deleted.ids[id];
-  save();
-  return true;
+export async function undoDelete(id) {
+  const back = await change(() => {
+    if (!deleted.ids[id] || deleted.ids[id].sent) return false;
+    delete deleted.ids[id];
+    save();
+  });
+  if (back) clearTimeout(timers[id]);
+  return back;
 }

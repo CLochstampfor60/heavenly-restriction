@@ -78,6 +78,7 @@ async function swipe(page, x0, x1, y = 420) {
 test('Continue opens the pager at the first unfinished exercise; swipes move pages offline', async () => {
   const { context, page, errors } = await phone();
   await page.getByRole('button', { name: /^Continue: Lat Pulldown/ }).click();
+  await page.locator('.pager-count').waitFor(); // opens once the start time is stored
   assert.equal(await hash(page), '#/log/s2');
   assert.equal(await count(page), '2 of 7');
   const depth = await page.evaluate(() => history.length);
@@ -1365,16 +1366,15 @@ test("Today's menu leads to Settings, and an added exercise follows a switch", a
 // ---------- Real mode: sync, and opening on data an older version left ----------
 
 // The app against a made-up API answered here: nothing leaves the browser. `refuse`: dates whose
-// session state the server answers with a 422. `broken`: the program lacks its exercise's details.
-async function realPhone({ refuse = [], broken = false } = {}) {
-  const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
+// session state the server answers with a 422. `writes`: every write it accepted, 'METHOD /path'. `broken`: the program lacks its exercise's details.
+// `profile`: a context that outlives a restart; `writes` and `net` then carry on from the last one.
+async function realPhone({ refuse = [], broken = false, profile = null, writes = [], net = { down: false } } = {}) {
+  const context = profile ?? (await browser.newContext({ viewport: { width: 360, height: 780 } }));
   await context.addInitScript(() => delete Navigator.prototype.serviceWorker); // it would answer instead of the routes below
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date('2026-12-04T18:00:00')); // the day 0.7.0 came out
   const errors = [];
   const puts = [];
-  const writes = []; // every write the server accepted: 'METHOD /path'
-  const net = { down: false };
   page.on('pageerror', (e) => errors.push(e.message));
   const names = { 1: 'Made-up Row', 2: 'Made-up Primer', 3: 'Made-up Hip Primer', 4: 'Made-up Recovery' };
   const exercises = Object.fromEntries(
@@ -1533,6 +1533,8 @@ test('a screen that cannot be drawn shows a message and the menu, not a blank pa
 const CHANGES = {
   set: {
     sent: /^POST .*\/sets$/,
+    at: '#/log/1',
+    shown: (page) => visible(page).getByRole('button', { name: /^Set 1 done/ }).isVisible(),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/log/1'));
       const boxes = visible(page).getByRole('textbox');
@@ -1543,6 +1545,8 @@ const CHANGES = {
   },
   undo: {
     sent: /^DELETE .*\/sessions\/.*\/sets\//,
+    at: '#/log/1',
+    shown: async (page) => !(await visible(page).getByRole('button', { name: /^Set 1 done/ }).isVisible()),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/log/1'));
       await visible(page).getByRole('button', { name: /^Set 1 done.*tap to undo$/ }).click();
@@ -1550,6 +1554,8 @@ const CHANGES = {
   },
   stop: {
     sent: /^POST .*\/stops$/,
+    at: '#/log/1',
+    shown: (page) => visible(page).getByRole('button', { name: 'Undo stop' }).isVisible(),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/log/1'));
       await stopHere(page);
@@ -1557,6 +1563,8 @@ const CHANGES = {
   },
   unstop: {
     sent: /^DELETE .*\/stops\//,
+    at: '#/log/1',
+    shown: async (page) => !(await visible(page).getByRole('button', { name: 'Undo stop' }).isVisible()),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/log/1'));
       await visible(page).getByRole('button', { name: 'Undo stop' }).click();
@@ -1564,10 +1572,14 @@ const CHANGES = {
   },
   state: {
     sent: /^PUT \/api\/sessions\//,
+    at: '#/',
+    shown: async (page) => !(await page.getByRole('button', { name: 'Mark Bike done' }).isVisible()),
     make: (page) => page.getByRole('button', { name: 'Mark Bike done' }).click(),
   },
   prefs: {
     sent: /^PUT \/api\/settings$/,
+    at: '#/settings',
+    shown: (page) => page.getByRole('radio', { name: /^After each exercise/, checked: true }).isVisible(),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/settings'));
       await page.getByRole('radio', { name: /^After each exercise/ }).click();
@@ -1575,6 +1587,8 @@ const CHANGES = {
   },
   metric: {
     sent: /^PUT \/api\/body-metrics\//,
+    at: '#/progress',
+    shown: (page) => page.locator('.readout__value', { hasText: '180' }).isVisible(),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/progress'));
       await page.getByRole('tab', { name: 'Weight' }).click();
@@ -1586,6 +1600,8 @@ const CHANGES = {
   },
   'delete-set': {
     sent: /^DELETE \/api\/sets\//,
+    at: '#/exercise/1',
+    shown: async (page) => !(await page.getByRole('button', { name: /^Delete set 1:/ }).isVisible()),
     async make(page) {
       await page.evaluate(() => (location.hash = '#/exercise/1'));
       await page.getByRole('button', { name: /^Delete set 1:/ }).click();
@@ -1593,48 +1609,161 @@ const CHANGES = {
   },
 };
 
-for (const [what, refuseStorage] of [['with no connection', false], ['when the phone cannot store it for sending', true]]) {
-  test(`a change of any kind never looks saved before the server has it, ${what}`, async () => {
-    assert.deepEqual(Object.keys(CHANGES).sort(), [...CHANGE_KINDS].sort());
-    const { context, page, errors, until, writes, net } = await realPhone();
-    if (refuseStorage) {
-      // What 0.6.x did to every state change: the outbox will not take it.
-      await context.addInitScript(() => {
-        const { add } = IDBObjectStore.prototype;
-        IDBObjectStore.prototype.add = function (...args) {
-          if (this.name === 'outbox') throw new DOMException('could not be cloned', 'DataCloneError');
-          return add.apply(this, args);
-        };
-      });
-    }
-    await page.goto(`${BASE}/#/`);
-    await page.waitForSelector('.hr-exrow');
-    await page.evaluate(() => (location.hash = '#/exercise/1')); // its history, kept for offline
-    await page.getByRole('button', { name: /^Delete set 1:/ }).waitFor();
-    await page.evaluate(() => (location.hash = '#/progress'));
-    await page.getByRole('button', { name: 'Log weight and waist' }).first().waitFor();
-    await page.evaluate(() => (location.hash = '#/'));
-    const label = page.locator('.save-status');
+// Opens the app once with a connection, so every screen the changes need also opens without one.
+async function visitAll(page) {
+  await page.goto(`${BASE}/#/`);
+  await page.waitForSelector('.hr-exrow');
+  await page.evaluate(() => (location.hash = '#/exercise/1'));
+  await page.getByRole('button', { name: /^Delete set 1:/ }).waitFor();
+  await page.evaluate(() => (location.hash = '#/progress'));
+  await page.getByRole('button', { name: 'Log weight and waist' }).first().waitFor();
+  await page.evaluate(() => (location.hash = '#/'));
+}
+
+// Goes to the screen a change is made on, and waits for it to show the change (or not to).
+const anchors = { '#/log/1': '.pager-page:not([inert]) .hr-exh', '#/': '.hr-exrow', '#/settings': '[role=radio]', '#/progress': '.period-title', '#/exercise/1': '.stat-row' };
+async function expectShown(page, change, kind, want) {
+  await page.evaluate((to) => (location.hash = to), change.at);
+  await page.locator(anchors[change.at]).first().waitFor();
+  for (let k = 0; k < 40 && (await change.shown(page)) !== want; k++) await page.waitForTimeout(50);
+  assert.equal(await change.shown(page), want, `${kind}: ${want ? 'made, but not shown' : 'shown, but not made'}`);
+}
+
+async function waiting(page, kind) {
+  await page.evaluate(() => (location.hash = '#/'));
+  await page.locator('.save-status').waitFor();
+  await page.waitForTimeout(300);
+  assert.match(await page.locator('.save-status').innerText(), /[1-9]\d* waiting/, `${kind}: unsent, but not shown as waiting`);
+}
+
+const saved = (page) => page.locator('.save-status').getByText('Saved', { exact: true }).waitFor();
+const online = (page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
+
+test('a change of any kind never looks saved before the server has it', async () => {
+  assert.deepEqual(Object.keys(CHANGES).sort(), [...CHANGE_KINDS].sort());
+  const { page, errors, until, writes, net } = await realPhone();
+  await visitAll(page);
+  for (const [kind, change] of Object.entries(CHANGES)) {
+    await saved(page);
+    net.down = true;
+    const before = writes.length;
+    await change.make(page);
+    await waiting(page, kind);
+    assert.equal(writes.length, before);
+    net.down = false;
+    if (kind === 'delete-set') await page.waitForTimeout(5200); // its Undo window
+    await online(page);
+    await until(() => writes.slice(before).some((w) => change.sent.test(w)));
+  }
+  await saved(page);
+  assert.deepEqual(errors, []);
+});
+
+test('a change of any kind made without a connection survives the app being killed, and is then sent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hr-unsent-'));
+  const options = { viewport: { width: 360, height: 780 } };
+  const writes = [];
+  const net = { down: false };
+  let app;
+  const start = async () => {
+    app = await launchProfile(dir, options);
+    return realPhone({ profile: app.context, writes, net });
+  };
+  try {
+    let phone = await start();
+    await visitAll(phone.page);
     for (const [kind, change] of Object.entries(CHANGES)) {
-      await label.getByText('Saved', { exact: true }).waitFor();
+      await saved(phone.page);
       net.down = true;
       const before = writes.length;
-      await change.make(page);
-      await page.evaluate(() => (location.hash = '#/'));
-      await label.waitFor();
-      await page.waitForTimeout(400);
-      assert.notEqual((await label.innerText()).trim(), 'Saved', `${kind}: unsent, but shown as saved`);
-      assert.match(await label.innerText(), /[1-9]\d* (waiting|kept)/, kind);
+      await change.make(phone.page);
+      for (let k = 0; k < 200 && !(await change.shown(phone.page)); k++) await phone.page.waitForTimeout(10);
+      assert.ok(await change.shown(phone.page), kind);
+      await app.kill(); // the moment it shows, with no time to finish anything
+      phone = await start();
+      await phone.page.goto(`${BASE}/#/`);
+      await waiting(phone.page, kind);
+      await expectShown(phone.page, change, kind, true);
       assert.equal(writes.length, before);
       net.down = false;
-      if (kind === 'delete-set') await page.waitForTimeout(5200); // its Undo window
-      await page.evaluate(() => window.dispatchEvent(new Event('online')));
-      await until(() => writes.slice(before).some((w) => change.sent.test(w)));
+      await online(phone.page);
+      await phone.until(() => writes.slice(before).some((w) => change.sent.test(w)));
+      await phone.page.evaluate(() => (location.hash = '#/'));
+      await saved(phone.page);
+      assert.deepEqual(phone.errors, []);
     }
-    await label.getByText('Saved', { exact: true }).waitFor();
-    assert.deepEqual(errors, []);
+  } finally {
+    await app?.kill();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test('a change of any kind that cannot be stored is not made, and blocks with a message until answered', async () => {
+  const { context, page, errors, until, writes } = await realPhone();
+  await context.addInitScript(() => {
+    for (const name of ['add', 'put']) {
+      const real = IDBObjectStore.prototype[name];
+      IDBObjectStore.prototype[name] = function (...args) {
+        if (window.full) throw new DOMException('full', 'QuotaExceededError');
+        return real.apply(this, args);
+      };
+    }
   });
-}
+  const problem = page.getByRole('dialog', { name: 'Not saved' });
+  await visitAll(page);
+  for (const [kind, change] of Object.entries(CHANGES)) {
+    await saved(page);
+    const before = writes.length;
+    await page.evaluate(() => (window.full = true));
+    await change.make(page);
+    await problem.waitFor();
+    assert.equal(await change.shown(page), false, `${kind}: shown, but not stored`);
+    await page.keyboard.press('Escape'); // not a way past it
+    await problem.getByRole('button', { name: 'Try again' }).click();
+    await problem.waitFor(); // still no room
+    await page.evaluate(() => (window.full = false));
+    if (kind === 'set') {
+      await problem.getByRole('button', { name: 'Continue without it' }).click();
+      await problem.waitFor({ state: 'detached' });
+      await expectShown(page, change, kind, false);
+      assert.equal(await visible(page).getByRole('textbox').first().inputValue(), '50'); // what was typed is kept
+      assert.equal(writes.length, before);
+      await change.make(page);
+    } else {
+      await problem.getByRole('button', { name: 'Try again' }).click();
+      await problem.waitFor({ state: 'detached' });
+    }
+    await expectShown(page, change, kind, true);
+    await until(() => writes.slice(before).some((w) => change.sent.test(w)));
+    await page.evaluate(() => (location.hash = '#/'));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('nothing shows as done while it is still being stored; a long wait says so', async () => {
+  const { page, errors, until, writes } = await realPhone();
+  await visitAll(page);
+  await page.evaluate(() => (location.hash = '#/log/1'));
+  await visible(page).getByRole('textbox').first().waitFor();
+  // Another writer holds the database: the change has to wait for it.
+  await page.evaluate(async () => {
+    const open = indexedDB.open('heavenly-restriction-live');
+    const idb = await new Promise((ok) => (open.onsuccess = () => ok(open.result)));
+    const store = idb.transaction('outbox', 'readwrite').objectStore('outbox');
+    const spin = () => !window.release && (store.count().onsuccess = spin);
+    spin();
+  });
+  await CHANGES.set.make(page);
+  await page.waitForTimeout(500);
+  assert.equal(await CHANGES.set.shown(page), false);
+  await page.getByRole('dialog', { name: 'Still saving' }).waitFor();
+  assert.equal(writes.length, 0);
+  await page.evaluate(() => (window.release = true));
+  await page.getByRole('dialog', { name: 'Still saving' }).waitFor({ state: 'detached' });
+  await expectShown(page, CHANGES.set, 'set', true);
+  await until(() => writes.some((w) => CHANGES.set.sent.test(w)));
+  assert.deepEqual(errors, []);
+});
 
 test('a refused change is kept, shown as a problem after a restart too, and tried again', async () => {
   const { page, errors, sent, until } = await realPhone({ refuse: ['2026-12-04'] });

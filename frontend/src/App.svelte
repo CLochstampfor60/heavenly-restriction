@@ -1,6 +1,7 @@
 <script>
   import AddSheet from './components/AddSheet.svelte';
   import ScreenProblem from './components/ScreenProblem.svelte';
+  import StorageProblem from './components/StorageProblem.svelte';
   import SwapSheet from './components/SwapSheet.svelte';
   import { route } from './router.svelte.js';
   import ExerciseCard from './screens/ExerciseCard.svelte';
@@ -63,4 +64,5 @@
     <AddSheet />
     {#snippet failed(_error, reset)}<ScreenProblem {reset} />{/snippet}
   </svelte:boundary>
+  <StorageProblem />
 </div>

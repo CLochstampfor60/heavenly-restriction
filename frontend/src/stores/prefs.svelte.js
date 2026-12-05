@@ -3,7 +3,8 @@
 // queued like any other write, and wins over the server's copy until it has been sent.
 import { db } from '../db.js';
 import { isDemo } from '../mode.js';
-import { api, enqueue, isWaiting } from './sync.svelte.js';
+import { change, enqueue, inTurn, track, write } from './commit.svelte.js';
+import { api, isWaiting } from './sync.svelte.js';
 
 // Defaults for a new account (the server has the same).
 //   restMode:    'off' | 'set' (after every set) | 'exercise' (once an exercise's last planned
@@ -14,13 +15,15 @@ import { api, enqueue, isWaiting } from './sync.svelte.js';
 //                server only
 //   interval:    the travel circuit's interval timer is shown; this phone only, never sent
 export const prefs = $state({ restMode: 'set', defaultRest: 90, travel: false, routine: false, interval: false });
+track(prefs);
 export const REST_MIN = 15;
 export const REST_MAX = 600;
 
 const KEY = 'account';
 
 function cache() {
-  db.prefs.put({ key: KEY, value: $state.snapshot(prefs) }).catch(() => {});
+  const value = $state.snapshot(prefs);
+  write(() => db.prefs.put({ key: KEY, value }));
 }
 
 function fromServer(data) {
@@ -54,9 +57,11 @@ export async function loadPrefs() {
 async function refreshPrefs() {
   try {
     const data = await api('GET', '/api/settings');
-    if (await isWaiting('prefs')) return; // a change from this device has not reached the server yet
-    Object.assign(prefs, fromServer(data));
-    cache();
+    await inTurn(async () => {
+      if (await isWaiting('prefs')) return; // a change from this device has not reached the server yet
+      Object.assign(prefs, fromServer(data));
+      await db.prefs.put({ key: KEY, value: $state.snapshot(prefs) });
+    });
   } catch {
     // offline or signed out: keep the cached copy
   }
@@ -71,13 +76,17 @@ function send() {
 }
 
 export function setRestMode(mode) {
-  prefs.restMode = mode;
-  send();
+  return change(() => {
+    prefs.restMode = mode;
+    send();
+  });
 }
 
 export function setTravel(on) {
-  prefs.travel = on;
-  send();
+  return change(() => {
+    prefs.travel = on;
+    send();
+  });
 }
 
 // Turns the travel routine on or off. Needs the server (it adds the routine's exercises); throws
@@ -88,12 +97,16 @@ export async function setTravelRoutine(enabled) {
 }
 
 export function setIntervalShown(on) {
-  prefs.interval = on;
-  cache();
+  return change(() => {
+    prefs.interval = on;
+    cache();
+  });
 }
 
 export function setDefaultRest(seconds) {
   const s = Math.round(seconds / 15) * 15;
-  prefs.defaultRest = Math.min(REST_MAX, Math.max(REST_MIN, s));
-  send();
+  return change(() => {
+    prefs.defaultRest = Math.min(REST_MAX, Math.max(REST_MIN, s));
+    send();
+  });
 }

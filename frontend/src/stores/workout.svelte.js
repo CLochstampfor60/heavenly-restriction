@@ -1,7 +1,6 @@
 // Today's session. The program comes from stores/source (API or demo fixtures); what happens
 // in the session (sets, stops, swaps, order, gear, checklist and cardio ticks) is kept in
 // IndexedDB so a reload resumes where it left off, and in real mode is queued to the server.
-import { tick } from 'svelte';
 import { db, dateKey } from '../db.js';
 import { DEMO_SESSION, GEAR } from '../fixtures/demo.js';
 import {
@@ -46,7 +45,8 @@ import {
   PROGRAM,
   source,
 } from './source.svelte.js';
-import { enqueue, onResult, startSync, syncNow } from './sync.svelte.js';
+import { change, enqueue, inTurn, onChange, track, write } from './commit.svelte.js';
+import { onResult, startSync, syncNow } from './sync.svelte.js';
 
 export { e1rm };
 
@@ -79,6 +79,8 @@ export const rest = $state({ running: false, endsAt: 0, total: 0, now: Date.now(
 // The travel circuit's interval timer: when it started and was paused (ms), and its phases.
 export const interval = $state({ startedAt: null, pausedAt: null, phases: [], now: Date.now() });
 export const ui = $state({ swapFor: null, adding: false, menu: false, banner: null });
+// Every function below that changes the workout is one change(): stored first, then shown.
+track(day, rest, interval, ui);
 
 function blankSlot(p) {
   return {
@@ -255,7 +257,7 @@ function saveSet(slot, k) {
     pr: set.status === 'pr',
     loggedAt: set.at ?? new Date().toISOString(),
   };
-  db.sets.put(row).catch(warn);
+  write(() => db.sets.put(row));
   enqueue({
     kind: 'set',
     method: 'POST',
@@ -275,7 +277,7 @@ function saveSet(slot, k) {
 }
 
 // The server has the full history; if it disagrees about a PR, its answer wins.
-onResult('set', (reply) => {
+onResult('set', (reply) => inTurn(() => {
   if (!reply || reply.client_id.split('/')[0] !== today) return;
   const [, slotId, k] = reply.client_id.split('/');
   const set = day.slots[slotId]?.sets[Number(k)];
@@ -286,7 +288,7 @@ onResult('set', (reply) => {
     db.sets.update(reply.client_id, { pr: reply.is_pr }).catch(warn);
     if (!reply.is_pr && ui.banner?.slotId === slotId) ui.banner = null;
   }
-});
+}));
 
 function restore(session, sets, stops) {
   for (const [id, meta] of Object.entries(session.slots)) {
@@ -456,9 +458,14 @@ export async function loadToday() {
       await db.stops.bulkPut(copy.stops);
     } else if (source.demo) {
       applyDemoSeed();
-      for (const slot of Object.values(day.slots)) {
-        slot.sets.forEach((set, k) => set.status === 'done' && saveSet(slot, k));
-      }
+      await change(
+        () => {
+          for (const slot of Object.values(day.slots)) {
+            slot.sets.forEach((set, k) => set.status === 'done' && saveSet(slot, k));
+          }
+        },
+        { quiet: true },
+      );
     }
   } catch (error) {
     warn(error);
@@ -469,18 +476,26 @@ export async function loadToday() {
   if (!source.demo) loadLibrary(lastText).catch(() => {});
   // And every program day, for Switch today's workout.
   if (!source.demo && PROGRAM.version) loadPlans(today).catch(() => {});
-  // From here on, every change to session-level state is written through.
-  let last = JSON.stringify(serverState());
+  // From here on, every change that touches the day also stores its row and queues its state.
+  let storedRow = null;
+  let storedState = JSON.stringify(serverState());
+  onChange(() => {
+    const row = sessionRow();
+    const rowJson = JSON.stringify(row);
+    const body = serverState();
+    const bodyJson = JSON.stringify(body);
+    if (rowJson !== storedRow) write(() => db.sessions.put(row));
+    if (bodyJson !== storedState) enqueue({ kind: 'state', method: 'PUT', path: path(), body, coalesce: `state/${today}` });
+    return () => {
+      storedRow = rowJson;
+      storedState = bodyJson;
+    };
+  });
+  // The timers are this phone's own and start at once; their times are stored right after.
   $effect.root(() => {
     $effect(() => {
-      db.sessions.put(sessionRow()).catch(warn);
-    });
-    $effect(() => {
-      const body = serverState();
-      const json = JSON.stringify(body);
-      if (json === last) return;
-      last = json;
-      enqueue({ kind: 'state', method: 'PUT', path: path(), body, coalesce: `state/${today}` });
+      if (JSON.stringify(sessionRow()) === storedRow) return;
+      change(() => {}, { quiet: JSON.stringify(serverState()) === storedState });
     });
   });
 }
@@ -523,11 +538,13 @@ export function hasTravel() {
 
 // One tap, kept until switched off. Nothing already logged today is lost either way.
 export function toggleTravel() {
-  const on = !traveling();
-  day.plan = null;
-  if (prefs.travel !== on) setTravel(on);
-  skipRest();
-  endInterval();
+  return change(() => {
+    const on = !traveling();
+    day.plan = null;
+    if (prefs.travel !== on) setTravel(on);
+    skipRest();
+    endInterval();
+  });
 }
 
 // ---------- Switch today's workout ----------
@@ -556,15 +573,17 @@ export function currentPlan() {
 
 // For today only. Anything already logged stays, and shows again when switched back.
 export function switchPlan(plan) {
-  if (plan === 'travel') day.plan = prefs.travel ? null : 'travel';
-  else if (Number(plan) === PROGRAM.weekday) day.plan = prefs.travel ? plan : null;
-  else {
-    bringDay(Number(plan));
-    day.plan = plan;
-  }
-  ui.menu = false;
-  skipRest();
-  endInterval();
+  return change(() => {
+    if (plan === 'travel') day.plan = prefs.travel ? null : 'travel';
+    else if (Number(plan) === PROGRAM.weekday) day.plan = prefs.travel ? plan : null;
+    else {
+      bringDay(Number(plan));
+      day.plan = plan;
+    }
+    ui.menu = false;
+    skipRest();
+    endInterval();
+  });
 }
 
 // "Wednesday's workout" when today was switched to it, or null.
@@ -575,7 +594,9 @@ export function switchedTitle() {
 }
 
 export function toggleShort() {
-  day.short = !day.short;
+  return change(() => {
+    day.short = !day.short;
+  });
 }
 
 // The slots shown today, in order: the gym day's, or the travel routine's.
@@ -843,9 +864,11 @@ export function swapGroups(slot) {
 // other sections (sets log under the exercise actually done). An exercise today's program does
 // not carry is added to the catalog from its library row, then completed in the background.
 export function pickFromLibrary(row) {
-  CATALOG[row.id] ??= catalogFromLibrary(row);
-  pickSwap(row.id);
-  if (!source.demo) ensureExercise(row.id).catch(() => {});
+  return change(() => {
+    CATALOG[row.id] ??= catalogFromLibrary(row);
+    pickSwap(row.id);
+    if (!source.demo) ensureExercise(row.id).catch(() => {});
+  });
 }
 
 // Exercises the session uses but the catalog lacks: picked from the library, then reloaded with
@@ -871,15 +894,17 @@ async function fillMissingExercises() {
 // From the library, for today only: the program is unchanged. As many sets as last time (3 the
 // first time), logged and synced like any other. Returns the new slot's id.
 export function addExercise(row) {
-  CATALOG[row.id] ??= catalogFromLibrary(row);
-  const id = nextAddedId(day.order, traveling());
-  const ex = CATALOG[row.id];
-  const last = traveling() ? ex.lastTravel : ex.last;
-  day.slots[id] = addedSlot(id, row.id, last?.length || 3);
-  day.order = [...day.order, id];
-  ui.adding = false;
-  if (!source.demo) ensureExercise(row.id).catch(() => {});
-  return id;
+  return change(() => {
+    CATALOG[row.id] ??= catalogFromLibrary(row);
+    const id = nextAddedId(day.order, traveling());
+    const ex = CATALOG[row.id];
+    const last = traveling() ? ex.lastTravel : ex.last;
+    day.slots[id] = addedSlot(id, row.id, last?.length || 3);
+    day.order = [...day.order, id];
+    ui.adding = false;
+    if (!source.demo) ensureExercise(row.id).catch(() => {});
+    return id;
+  });
 }
 
 // Only while nothing is logged on it (a stop counts as logged).
@@ -888,9 +913,11 @@ export function canRemoveExercise(slot) {
 }
 
 export function removeExercise(slotId) {
-  if (!canRemoveExercise(day.slots[slotId])) return;
-  day.order = day.order.filter((id) => id !== slotId);
-  delete day.slots[slotId];
+  return change(() => {
+    if (!canRemoveExercise(day.slots[slotId])) return;
+    day.order = day.order.filter((id) => id !== slotId);
+    delete day.slots[slotId];
+  });
 }
 
 // ---------- Pager ----------
@@ -938,23 +965,29 @@ export function blockLabel(block) {
 // ---------- Today ----------
 
 export function toggleGear(name) {
-  day.gear[name] = !day.gear[name];
+  return change(() => {
+    day.gear[name] = !day.gear[name];
+  });
 }
 
 export function later(slotId) {
-  const slot = day.slots[slotId];
-  day.order = [...day.order.filter((id) => id !== slotId), slotId];
-  slot.later = true;
+  return change(() => {
+    const slot = day.slots[slotId];
+    day.order = [...day.order.filter((id) => id !== slotId), slotId];
+    slot.later = true;
+  });
 }
 
-export function finish() {
+function finish() {
   day.finished = true;
   day.finishedAt = new Date().toISOString();
 }
 
 // Start workout tapped: the workout's clock starts (unless a set or an earlier Start already did).
 export function markStarted() {
-  day.startedAt ??= new Date().toISOString();
+  return change(() => {
+    day.startedAt ??= new Date().toISOString();
+  });
 }
 
 // ---------- Workout timing (see logic.js; nothing is entered) ----------
@@ -1006,31 +1039,39 @@ function endOpen() {
 }
 
 // Finish, then push everything to the server now and report what is still waiting.
+// null: Finish could not be stored, and was not done.
 export async function finishAndSync() {
-  endOpen();
-  finish();
-  await tick(); // run the effect that queues the session-state change
-  return syncNow();
+  const saved = await change(() => {
+    endOpen();
+    finish();
+  });
+  return saved ? syncNow() : null;
 }
 
 // Checklist items (warm-up, cool-down, unparsed doses): done, skipped, or back to todo.
 export function markItem(slotId, status) {
-  const slot = day.slots[slotId];
-  slot.status = slot.status === status ? 'todo' : status;
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.status = slot.status === status ? 'todo' : status;
+  });
 }
 
 // Done logs what the page shows (prefilled from the program, so one tap); Skip as on an
 // exercise. Tapping either again undoes it.
 export function markCardio(id, status) {
-  const c = day.cardio.find((x) => x.id === id);
-  c.status = c.status === status ? 'todo' : status;
+  return change(() => {
+    const c = day.cardio.find((x) => x.id === id);
+    c.status = c.status === status ? 'todo' : status;
+  });
 }
 
 // The cardio page's fields: type, minutes, incline, mph, level. Saved as they change, also after
 // Done, so the logged values are always what the page shows.
 export function setCardio(id, field, value) {
-  const c = day.cardio.find((x) => x.id === id);
-  c.log = { ...c.log, [field]: value };
+  return change(() => {
+    const c = day.cardio.find((x) => x.id === id);
+    c.log = { ...c.log, [field]: value };
+  });
 }
 
 export function openSwap(slotId) {
@@ -1042,9 +1083,11 @@ export function closeSwap() {
 }
 
 export function pickSwap(exerciseId) {
-  const slot = day.slots[ui.swapFor];
-  slot.swappedTo = exerciseId === slot.exerciseId ? null : exerciseId;
-  ui.swapFor = null;
+  return change(() => {
+    const slot = day.slots[ui.swapFor];
+    slot.swappedTo = exerciseId === slot.exerciseId ? null : exerciseId;
+    ui.swapFor = null;
+  });
 }
 
 // ---------- Set logging ----------
@@ -1055,52 +1098,56 @@ export function pickSwap(exerciseId) {
 // workout). The exercise marks itself Done once its last planned set is logged, and stays Done
 // through extra sets.
 export function logSet(slotId, { w, r, s, rir }) {
-  const slot = day.slots[slotId];
-  slot.sets = reopenSets(slot.sets);
-  day.finished = false;
-  const k = nextSetIndex(slot.sets);
-  const ex = exerciseFor(slot);
-  const m = measureFor(slot);
-  const value = m.measure === 'seconds' ? { w, s, r: null } : { w, r, s: null };
-  const pr =
-    !isTravelId(slotId) && // travel sets never count toward gym PRs
-    !stoppedToday(ex.id) &&
-    isPr(value, priorSets(ex.id), { assisted: m.assisted, measure: m.measure, repFloor: m.min });
-  const wasDone = slot.status === 'done' && !slot.sets.some((x) => x.status === 'todo');
-  slot.doneAs = ex.id;
-  slot.sets[k] = { ...value, rir, status: pr ? 'pr' : 'done', at: new Date().toISOString(), ex: ex.id };
-  saveSet(slot, k);
-  ui.banner = pr
-    ? { slotId, text: setText(ex, value, m.perSide), e1: !m.assisted && m.measure === 'reps' && w ? Math.round(e1rm(w, r)) : null }
-    : null;
-  slot.status = wasDone ? 'done' : statusAfterLog(slot.sets);
-  // After every set: each logged set, the last one too (that is the rest before the next
-  // exercise). After each exercise: only when this set completes the plan; any other set means
-  // the rest is over.
-  const finishedNow = slot.status === 'done' && !wasDone;
-  if (intervalRunning() && inCircuit(slot)) skipRest(); // the interval timer has the rests
-  else if (restMode() === 'set' || (restMode() === 'exercise' && finishedNow)) startRest(restFor(slot));
-  else skipRest();
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.sets = reopenSets(slot.sets);
+    day.finished = false;
+    const k = nextSetIndex(slot.sets);
+    const ex = exerciseFor(slot);
+    const m = measureFor(slot);
+    const value = m.measure === 'seconds' ? { w, s, r: null } : { w, r, s: null };
+    const pr =
+      !isTravelId(slotId) && // travel sets never count toward gym PRs
+      !stoppedToday(ex.id) &&
+      isPr(value, priorSets(ex.id), { assisted: m.assisted, measure: m.measure, repFloor: m.min });
+    const wasDone = slot.status === 'done' && !slot.sets.some((x) => x.status === 'todo');
+    slot.doneAs = ex.id;
+    slot.sets[k] = { ...value, rir, status: pr ? 'pr' : 'done', at: new Date().toISOString(), ex: ex.id };
+    saveSet(slot, k);
+    ui.banner = pr
+      ? { slotId, text: setText(ex, value, m.perSide), e1: !m.assisted && m.measure === 'reps' && w ? Math.round(e1rm(w, r)) : null }
+      : null;
+    slot.status = wasDone ? 'done' : statusAfterLog(slot.sets);
+    // After every set: each logged set, the last one too (that is the rest before the next
+    // exercise). After each exercise: only when this set completes the plan; any other set means
+    // the rest is over.
+    const finishedNow = slot.status === 'done' && !wasDone;
+    if (intervalRunning() && inCircuit(slot)) skipRest(); // the interval timer has the rests
+    else if (restMode() === 'set' || (restMode() === 'exercise' && finishedNow)) startRest(restFor(slot));
+    else skipRest();
+  });
 }
 
 // Only the most recent set can be undone. An undone extra set is removed; a planned one goes
 // back to to-do.
 export function undoSet(slotId, k) {
-  const slot = day.slots[slotId];
-  if (k >= plannedSets(slot) && k === slot.sets.length - 1) slot.sets.splice(k, 1);
-  else slot.sets[k] = { status: 'todo' };
-  db.sets.delete(setId(slotId, k)).catch(warn);
-  enqueue({ kind: 'undo', method: 'DELETE', path: path(`/sets/${setId(slotId, k)}`) });
-  // A stopped exercise stays Stopped (and keeps the exercise its stop was saved under).
-  if (slot.status === 'stopped' && hasStop(slot)) {
+  return change(() => {
+    const slot = day.slots[slotId];
+    if (k >= plannedSets(slot) && k === slot.sets.length - 1) slot.sets.splice(k, 1);
+    else slot.sets[k] = { status: 'todo' };
+    write(() => db.sets.delete(setId(slotId, k)));
+    enqueue({ kind: 'undo', method: 'DELETE', path: path(`/sets/${setId(slotId, k)}`) });
+    // A stopped exercise stays Stopped (and keeps the exercise its stop was saved under).
+    if (slot.status === 'stopped' && hasStop(slot)) {
+      ui.banner = null;
+      skipRest();
+      return;
+    }
+    if (!loggedCount(slot)) slot.doneAs = null;
+    slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
     ui.banner = null;
     skipRest();
-    return;
-  }
-  if (!loggedCount(slot)) slot.doneAs = null;
-  slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
-  ui.banner = null;
-  skipRest();
+  });
 }
 
 // ---------- Today's set count ----------
@@ -1114,23 +1161,27 @@ export function plannedSets(slot) {
 // as planned). A Done exercise is open again until it is logged; nothing else changes until then.
 // The program is unchanged.
 export function addSet(slotId) {
-  const slot = day.slots[slotId];
-  slot.sets.push({ status: 'todo' });
-  slot.planned = slot.sets.length;
-  if (slot.status === 'done') slot.status = 'active';
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.sets.push({ status: 'todo' });
+    slot.planned = slot.sets.length;
+    if (slot.status === 'done') slot.status = 'active';
+  });
 }
 
 // "Remove set N": drops an unrecorded planned set for today (see canRemoveSet: never a logged
 // or stopped one, and at least one set stays). Removing the last set still to do completes a
 // started exercise, as logging it would have.
 export function removeSet(slotId, k) {
-  const slot = day.slots[slotId];
-  if (!canRemoveSet(slot.sets, k)) return;
-  const planned = plannedSets(slot);
-  slot.sets.splice(k, 1);
-  slot.planned = Math.max(1, k < planned ? planned - 1 : planned);
-  if (slot.status === 'active' || slot.status === 'done') slot.status = statusAfterLog(slot.sets);
-  else if (slot.status === 'todo' && slot.doneAs && !slot.sets.some((x) => x.status === 'todo')) slot.status = 'done';
+  return change(() => {
+    const slot = day.slots[slotId];
+    if (!canRemoveSet(slot.sets, k)) return;
+    const planned = plannedSets(slot);
+    slot.sets.splice(k, 1);
+    slot.planned = Math.max(1, k < planned ? planned - 1 : planned);
+    if (slot.status === 'active' || slot.status === 'done') slot.status = statusAfterLog(slot.sets);
+    else if (slot.status === 'todo' && slot.doneAs && !slot.sets.some((x) => x.status === 'todo')) slot.status = 'done';
+  });
 }
 
 export { canRemoveSet };
@@ -1140,85 +1191,97 @@ export { canRemoveSet };
 // that is all. No stop event, no symptom, nothing in the exercise's history; logged sets stay.
 // Logging a set reopens it (logSet); Undo skip puts it back as it was.
 export function skipSlot(slotId) {
-  const slot = day.slots[slotId];
-  slot.sets = slot.sets.map((set) => (set.status === 'todo' ? { status: 'skipped' } : set));
-  slot.status = 'skipped';
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.sets = slot.sets.map((set) => (set.status === 'todo' ? { status: 'skipped' } : set));
+    slot.status = 'skipped';
+  });
 }
 
 export function undoSkip(slotId) {
-  const slot = day.slots[slotId];
-  slot.sets = slot.sets.map((set) => (set.status === 'skipped' ? { status: 'todo' } : set));
-  slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.sets = slot.sets.map((set) => (set.status === 'skipped' ? { status: 'todo' } : set));
+    slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
+  });
 }
 
 export function finishSlot(slotId) {
-  const slot = day.slots[slotId];
-  slot.sets = slot.sets.map((set) => (set.status === 'todo' ? { status: 'skipped' } : set));
-  slot.status = 'done';
-  // The exercise is over: its rest starts now in After each exercise mode. After every set,
-  // the rest from the set just logged keeps running.
-  if (restMode() === 'exercise') startRest(restFor(slot));
+  return change(() => {
+    const slot = day.slots[slotId];
+    slot.sets = slot.sets.map((set) => (set.status === 'todo' ? { status: 'skipped' } : set));
+    slot.status = 'done';
+    // The exercise is over: its rest starts now in After each exercise mode. After every set,
+    // the rest from the set just logged keeps running.
+    if (restMode() === 'exercise') startRest(restFor(slot));
+  });
 }
 
 // Ends the exercise: the current set is saved as stopped, the rest as skipped.
 export function stopSlot(slotId, { w, symptom, note }) {
-  const slot = day.slots[slotId];
-  const k = nextSetIndex(slot.sets);
-  slot.doneAs = exerciseFor(slot).id;
-  slot.sets = slot.sets.map((set, i) => {
-    if (i < k) return set;
-    if (i === k) return { w, status: 'stopped', symptom, note, ex: slot.doneAs };
-    return { status: 'skipped' };
-  });
-  const row = {
-    id: `${today}/${slotId}`,
-    date: today,
-    slotId,
-    set: k,
-    exerciseId: slot.doneAs,
-    w,
-    symptom,
-    note,
-    at: new Date().toISOString(),
-  };
-  db.stops.put(row).catch(warn);
-  enqueue({
-    kind: 'stop',
-    method: 'POST',
-    path: path('/stops'),
-    body: {
-      client_id: row.id,
-      slot_key: slotId,
-      exercise_id: row.exerciseId,
-      set_index: k,
-      weight_lb: w,
+  return change(() => {
+    const slot = day.slots[slotId];
+    const k = nextSetIndex(slot.sets);
+    slot.doneAs = exerciseFor(slot).id;
+    slot.sets = slot.sets.map((set, i) => {
+      if (i < k) return set;
+      if (i === k) return { w, status: 'stopped', symptom, note, ex: slot.doneAs };
+      return { status: 'skipped' };
+    });
+    const row = {
+      id: `${today}/${slotId}`,
+      date: today,
+      slotId,
+      set: k,
+      exerciseId: slot.doneAs,
+      w,
       symptom,
-      note: note || null,
-    },
+      note,
+      at: new Date().toISOString(),
+    };
+    write(() => db.stops.put(row));
+    enqueue({
+      kind: 'stop',
+      method: 'POST',
+      path: path('/stops'),
+      body: {
+        client_id: row.id,
+        slot_key: slotId,
+        exercise_id: row.exerciseId,
+        set_index: k,
+        weight_lb: w,
+        symptom,
+        note: note || null,
+      },
+    });
+    slot.status = 'stopped';
+    ui.banner = null;
+    skipRest();
   });
-  slot.status = 'stopped';
-  ui.banner = null;
-  skipRest();
 }
 
 // Undo stop: deletes the stop event here and on the server (history, calendar, records) and
 // reopens the exercise as it was before the stop.
 export function undoStop(slotId) {
-  const slot = day.slots[slotId];
-  const id = `${today}/${slotId}`;
-  slot.sets = unstopSets(slot.sets, plannedSets(slot));
-  if (!loggedCount(slot)) slot.doneAs = null;
-  slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
-  day.finished = false;
-  db.stops.delete(id).catch(warn);
-  enqueue({ kind: 'unstop', method: 'DELETE', path: path(`/stops/${id}`) });
+  return change(() => {
+    const slot = day.slots[slotId];
+    const id = `${today}/${slotId}`;
+    slot.sets = unstopSets(slot.sets, plannedSets(slot));
+    if (!loggedCount(slot)) slot.doneAs = null;
+    slot.status = slot.doneAs ? statusAfterLog(slot.sets) : 'todo';
+    day.finished = false;
+    write(() => db.stops.delete(id));
+    enqueue({ kind: 'unstop', method: 'DELETE', path: path(`/stops/${id}`) });
+  });
 }
 
 // ---------- Interval timer (travel circuit) ----------
 
 export function toggleInterval() {
-  setIntervalShown(!prefs.interval);
-  if (!prefs.interval) endInterval();
+  return change(() => {
+    setIntervalShown(!prefs.interval);
+    if (!prefs.interval) endInterval();
+  });
 }
 
 export function intervalRunning() {
@@ -1271,8 +1334,10 @@ export function restFor(slot) {
 // The pager's toggle: on or off for the rest of today, without changing Settings. Turning it
 // off ends a running countdown.
 export function toggleRestToday() {
-  day.restToday = restMode() === 'off' ? 'on' : 'off';
-  if (day.restToday === 'off') skipRest();
+  return change(() => {
+    day.restToday = restMode() === 'off' ? 'on' : 'off';
+    if (day.restToday === 'off') skipRest();
+  });
 }
 
 // Starts a countdown, unless the rest timer is off (in Settings or for today).

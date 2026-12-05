@@ -1,10 +1,12 @@
 // Bodyweight (lb) and waist (in), one entry per date. Saved to IndexedDB first and queued for the
 // server; until the server confirms, the local copy overrides what the server last sent.
 import { db } from '../db.js';
-import { enqueue, onResult } from './sync.svelte.js';
+import { change, enqueue, track, write } from './commit.svelte.js';
+import { isWaiting, onResult } from './sync.svelte.js';
 
 // date -> { bodyweight, waist } (either may be null)
 export const metrics = $state({ byDate: {} });
+track(metrics);
 
 function warn(error) {
   console.warn('Could not save the measurement on this device.', error);
@@ -26,21 +28,25 @@ export async function loadMetrics(serverEntries = []) {
 }
 
 export function removeMetrics(date) {
-  delete metrics.byDate[date];
-  db.metrics.put({ date, deleted: true }).catch(warn);
-  enqueue({ kind: 'metric', method: 'DELETE', path: `/api/body-metrics/${date}`, coalesce: `metric/${date}` });
+  return change(() => {
+    delete metrics.byDate[date];
+    write(() => db.metrics.put({ date, deleted: true }));
+    enqueue({ kind: 'metric', method: 'DELETE', path: `/api/body-metrics/${date}`, coalesce: `metric/${date}` });
+  });
 }
 
 export function saveMetrics(date, bodyweight, waist) {
   if (bodyweight == null && waist == null) return removeMetrics(date);
-  metrics.byDate[date] = { bodyweight, waist };
-  db.metrics.put({ date, bodyweight, waist, deleted: false }).catch(warn);
-  enqueue({
-    kind: 'metric',
-    method: 'PUT',
-    path: `/api/body-metrics/${date}`,
-    body: { bodyweight_lb: bodyweight, waist_in: waist },
-    coalesce: `metric/${date}`,
+  return change(() => {
+    metrics.byDate[date] = { bodyweight, waist };
+    write(() => db.metrics.put({ date, bodyweight, waist, deleted: false }));
+    enqueue({
+      kind: 'metric',
+      method: 'PUT',
+      path: `/api/body-metrics/${date}`,
+      body: { bodyweight_lb: bodyweight, waist_in: waist },
+      coalesce: `metric/${date}`,
+    });
   });
 }
 
@@ -76,8 +82,11 @@ export function bodySeries(kind, now) {
   return { month, year };
 }
 
-// The server has it now; the server's copy is the truth from here on.
-onResult('metric', (_reply, entry) => {
+// The server has it now; the server's copy is the truth from here on, unless it was edited again
+// meanwhile.
+onResult('metric', async (_reply, entry) => {
   const date = entry.path.split('/').pop();
-  db.metrics.delete(date).catch(() => {});
+  await db.transaction('rw', db.metrics, db.outbox, async () => {
+    if (!(await isWaiting(entry.coalesce, entry.seq))) await db.metrics.delete(date);
+  }).catch(() => {});
 });

@@ -48,6 +48,7 @@
     undoSet,
     undoStop,
   } from '../stores/workout.svelte.js';
+  import { storage } from '../stores/commit.svelte.js';
   import { prefs } from '../stores/prefs.svelte.js';
 
   let { slotId, current } = $props();
@@ -112,9 +113,10 @@
   let symptom = $state(null);
   let stopNote = $state('');
 
-  function log() {
-    if (!ready) return;
-    logSet(slotId, timed ? { w: curW, s: curN, rir } : { w: curW, r: curN, rir });
+  async function log() {
+    if (!ready || storage.busy) return; // a second tap while the first is being stored
+    const saved = await logSet(slotId, timed ? { w: curW, s: curN, rir } : { w: curW, r: curN, rir });
+    if (!saved) return;
     w = null;
     n = null;
     rir = null;
@@ -138,9 +140,9 @@
     stopOpen = true;
   }
 
-  function confirmStop() {
-    stopSlot(slotId, { w: curW, symptom: symptom ?? 'Other', note: stopNote.trim() });
-    stopOpen = false;
+  async function confirmStop() {
+    if (storage.busy) return;
+    if (await stopSlot(slotId, { w: curW, symptom: symptom ?? 'Other', note: stopNote.trim() })) stopOpen = false;
   }
 </script>
 

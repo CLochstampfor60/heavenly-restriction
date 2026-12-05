@@ -7,6 +7,12 @@ change how things work.
 
 ## [Unreleased]
 
+### Fixed
+- Closing the app can no longer lose a change. Every change is stored on the phone before the screen shows
+  it, and is sent the next time the app opens if it had not been sent yet.
+- If the phone can't store a change, "Not saved" says so at once and the change is not made. It used to
+  carry on with the change in memory only.
+
 ## [0.7.2] - 2026-12-04
 
 ### Added
