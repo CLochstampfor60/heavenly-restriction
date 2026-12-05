@@ -7,6 +7,10 @@ change how things work.
 
 ## [Unreleased]
 
+### Changed
+- The README describes the travel routine, Add exercise, switching the day and the sync status, and its
+  screenshots are new: Today shows the Travel switch and Add exercise.
+
 ## [0.7.3] - 2026-12-04
 
 ### Fixed
