@@ -7,6 +7,8 @@ change how things work.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-04
+
 ### Fixed
 - Closing the app can no longer lose a change. Every change is stored on the phone before the screen shows
   it, and is sent the next time the app opens if it had not been sent yet.
@@ -408,7 +410,8 @@ change how things work.
 - A FastAPI server that serves the app and its API from one origin, with secret scanning, linting
   and tests set up from the start.
 
-[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.6.2...v0.7.0
