@@ -34,7 +34,7 @@ Click any screenshot to see it full size. The screenshots use the app's demo mod
 - **Privacy:** the real program and logs never enter the repo. The program is imported from a spreadsheet kept outside it, demo data is made up, and a local pre-commit hook blocks any staged line that contains a string from a private, gitignored list.
 
 ## Run it (Windows, PowerShell)
-For now the app runs natively on a Windows workstation; the Docker setup below is not tested yet. Requires Python 3.12 and Node.js 20 or later.
+On a Windows workstation the app runs natively, as below; on the NAS it runs in Docker (see [Docker](#docker)). Requires Python 3.12 and Node.js 20 or later.
 
 One-time setup, from the repo root:
 
@@ -113,8 +113,10 @@ npm --prefix frontend run dev
 npm --prefix frontend run dev:lan-demo
 ```
 
-## Docker (not tested yet)
-Planned for the NAS. Requires Docker with Compose v2. The container runs as an unprivileged user on its own network, with a read-only filesystem except the `hr-data` volume (the SQLite database). The spreadsheet is mounted read-only from outside the repo; set `PROGRAM_XLSX_HOST_PATH` in `.env` first (see `.env.example`).
+## Docker
+On the NAS the app runs from `deploy/nas/` with a short `hr` command. See [docs/NAS.md](docs/NAS.md).
+
+The `compose.yaml` at the repo root is the generic version. Requires Docker with Compose v2. The container runs as an unprivileged user on its own network, with a read-only filesystem except the `hr-data` volume (the SQLite database). The spreadsheet is mounted read-only from outside the repo; set `PROGRAM_XLSX_HOST_PATH` in `.env` first (see `.env.example`).
 
 ```powershell
 docker compose up -d --build

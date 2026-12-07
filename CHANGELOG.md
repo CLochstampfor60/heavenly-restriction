@@ -7,6 +7,13 @@ change how things work.
 
 ## [Unreleased]
 
+### Added
+- Running on a NAS: `deploy/nas/` has a compose file and a short `hr` command to deploy, start, stop and
+  back up the app. See docs/NAS.md.
+
+### Fixed
+- A Docker build shows its commit in Settings > About instead of "unknown".
+
 ### Changed
 - The README describes the travel routine, Add exercise, switching the day and the sync status, and its
   screenshots are new: Today shows the Travel switch and Add exercise.

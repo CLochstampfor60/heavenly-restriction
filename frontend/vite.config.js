@@ -12,6 +12,9 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 // Which build this is, shown in Settings > About: the short commit hash, plus "+changes" when
 // the working tree had uncommitted changes at build time, or untracked files the build could pick
 // up (anything new in frontend/ or design-system/, e.g. in public/ or the icon folder).
+// Without git (the Docker build has no .git), HR_BUILD names the commit: the NAS deploy script
+// passes it after checking out a clean, pushed tag. It is ignored wherever git works, so it can
+// never hide "+changes".
 function commit() {
   const git = (args) => execSync(`git ${args}`, { cwd: fileURLToPath(new URL('.', import.meta.url)), stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   try {
@@ -19,13 +22,14 @@ function commit() {
     const dirty = git('status --porcelain --untracked-files=no') || git('status --porcelain --untracked-files=all -- . ../design-system');
     return dirty ? `${hash}+changes` : hash;
   } catch {
-    return 'unknown';
+    const stamped = process.env.HR_BUILD || '';
+    return /^[0-9a-f]{7,40}$/.test(stamped) ? stamped : 'unknown';
   }
 }
 
 // frontend/dist is what the live server serves. A build into it from a tree with uncommitted
 // changes is refused, so "+changes" can never reach the phone. Tests and screenshots build into
-// dist-test instead. (Without git, e.g. inside the Docker build, the commit reads "unknown".)
+// dist-test instead. (Without git, e.g. inside the Docker build, the commit is HR_BUILD or "unknown".)
 function liveBuildGuard(commitId) {
   return {
     name: 'hr-live-build-guard',

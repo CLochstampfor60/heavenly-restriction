@@ -7,10 +7,14 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY design-system/ /src/design-system/
 COPY frontend/ ./
-RUN npm run build
+# The commit this image is built from (no .git in the build context); shown in Settings > About.
+ARG HR_BUILD=unknown
+RUN HR_BUILD="$HR_BUILD" npm run build
 
 # ---- Runtime ----
 FROM python:3.12-slim
+ARG HR_BUILD=unknown
+LABEL org.opencontainers.image.revision="$HR_BUILD"
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/backend     HR_IN_CONTAINER=1     HR_BIND_HOST=0.0.0.0

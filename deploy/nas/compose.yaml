@@ -1,0 +1,42 @@
+# Heavenly Restriction on a Linux NAS. Used through deploy/nas/hr.sh, which sets HR_ROOT and
+# HR_COMMIT and builds the image first. See docs/NAS.md.
+#
+# No root, no capabilities, read-only root filesystem, its own network, one host path (the
+# database folder), and the port on 127.0.0.1 only: Tailscale Serve on the host is the way in.
+name: heavenly-restriction
+
+services:
+  app:
+    image: heavenly-restriction:${HR_COMMIT:?HR_COMMIT is set by hr.sh}
+    container_name: heavenly-restriction
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - ${HR_ROOT:?HR_ROOT is set by hr.sh}/config/app.env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: sqlite:////app/data/hr.db
+      # Requests reach the container from its bridge network; the host port below is the
+      # loopback-only boundary.
+      HR_ALLOW_REMOTE_CLIENTS: "1"
+    volumes:
+      - type: bind
+        source: ${HR_ROOT}/data
+        target: /app/data
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - hr
+
+networks:
+  hr:
+    name: heavenly-restriction
