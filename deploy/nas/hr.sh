@@ -8,7 +8,9 @@
 #
 # Defaults below; override them in /boot/config/hr/hr.env (local, never committed).
 set -uo pipefail
-umask 077
+# The checkout must be world-readable: the image copies its permissions, and the app runs as
+# uid 10001. Backups and settings are private (umask 077 where they are written).
+umask 022
 
 HR_HOME=/boot/config/hr
 HR_ROOT=/mnt/cache/hr
@@ -84,6 +86,7 @@ cmd_backup() {
   [[ $reason =~ ^[a-z]+$ ]] || die "The reason must be lowercase letters."
   [[ -f $DB ]] || die "No database at $DB."
   [[ -d $HR_BACKUP_DIR ]] || die "No backup folder at $HR_BACKUP_DIR."
+  umask 077
   name="hr-$(date +%Y%m%d-%H%M%S)-$reason.db"
   tmp=$(mktemp -d /tmp/hr-backup.XXXXXX)
   chown $APP_UID:$APP_UID "$tmp"
