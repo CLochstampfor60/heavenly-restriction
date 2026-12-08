@@ -7,6 +7,16 @@ change how things work.
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-08
+
+### Added
+- `server.ps1 pull-nas` copies new backups from the NAS to this PC (into the folder that is synced off it),
+  keeps the usual 14 daily and 8 weekly, and checks the newest one. `install-pull` runs it every hour
+  with no window, and a failed copy shows a Windows notification.
+
+### Fixed
+- Backups on the NAS can be read by the backup share's read-only user, so they can be copied off it.
+
 ## [0.7.4] - 2026-12-07
 
 ### Added
@@ -423,7 +433,8 @@ change how things work.
 - A FastAPI server that serves the app and its API from one origin, with secret scanning, linting
   and tests set up from the start.
 
-[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/CLochstampfor60/heavenly-restriction/compare/v0.7.1...v0.7.2

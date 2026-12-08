@@ -11,6 +11,8 @@
 #   .\scripts\windows\server.ps1 backup     back up the database to HR_BACKUP_DIR (off this machine)
 #   .\scripts\windows\server.ps1 migrate    back up, then migrate the database with the server stopped
 #   .\scripts\windows\server.ps1 trim-log   stop, remove log lines with full API paths, start again
+#   .\scripts\windows\server.ps1 pull-nas   copy new backups from the NAS share into HR_BACKUP_DIR, prune, verify
+#   .\scripts\windows\server.ps1 install-pull  register pull-nas as an hourly task (no window, no admin)
 #
 # The task runs as the current user (no stored password, no admin): at logon, and again every
 # 5 minutes as a backstop (a no-op while it is running). It never times out, and restarts every
@@ -20,10 +22,11 @@
 #
 # Log and state (outside the repo): %LOCALAPPDATA%\HeavenlyRestriction\
 
-param([ValidateSet('install', 'status', 'stop', 'start', 'uninstall', 'deploy', 'doctor', 'backup', 'migrate', 'trim-log')][string]$Command = 'status')
+param([ValidateSet('install', 'status', 'stop', 'start', 'uninstall', 'deploy', 'doctor', 'backup', 'migrate', 'trim-log', 'pull-nas', 'install-pull')][string]$Command = 'status')
 
 $ErrorActionPreference = 'Stop'
 $TaskName = 'HeavenlyRestriction Server'
+$PullTaskName = 'HeavenlyRestriction NAS pull'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $pythonw = Join-Path $repo '.venv\Scripts\pythonw.exe'
 $supervisor = Join-Path $PSScriptRoot 'supervise.py'
@@ -189,6 +192,50 @@ function Invoke-Backup([string]$reason) {
     if ($LASTEXITCODE -ne 0 -or $result.problem) { throw "Backup failed: $($result.problem). Nothing was changed." }
     $pruned = if ($result.pruned.Count) { "; removed $($result.pruned.Count) older by the retention rule" } else { '' }
     Write-Output ("Backed up the database off this machine: {0} ({1:N0} KB){2}" -f $result.file, ($result.bytes / 1KB), $pruned)
+}
+
+# A Windows notification; never fails the caller.
+function Show-Toast([string]$title, [string]$text) {
+    try {
+        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+        $nodes = $xml.GetElementsByTagName('text')
+        [void]$nodes.Item(0).AppendChild($xml.CreateTextNode($title))
+        [void]$nodes.Item(1).AppendChild($xml.CreateTextNode($text))
+        $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
+    } catch { }
+}
+
+# Copies new backups from the NAS's read-only share (HR_NAS_BACKUP_SHARE) into HR_BACKUP_DIR, which
+# the sync client copies off this machine. Copies only files not here yet and deletes nothing on
+# the NAS; then applies the retention rule here and checks the newest copy (integrity, at most
+# 36 hours old). One line per run in logs\nas-pull.log; a failure also shows a notification.
+function Invoke-NasPull {
+    $plog = Join-Path $home_ 'logs\nas-pull.log'
+    New-Item -ItemType Directory -Force -Path (Split-Path $plog) | Out-Null
+    try {
+        $share = Get-EnvValue 'HR_NAS_BACKUP_SHARE'
+        $dest = Get-EnvValue 'HR_BACKUP_DIR'
+        if (-not $share -or -not $dest) { throw 'Set HR_NAS_BACKUP_SHARE and HR_BACKUP_DIR in .env (see .env.example)' }
+        if (-not (Test-Path -LiteralPath $share)) { throw "Cannot open $share (NAS off, LAN blocked by a VPN, or no saved credential: cmdkey /list)" }
+        $before = @(Get-ChildItem -LiteralPath $dest -Filter 'hr-*.db' -ErrorAction SilentlyContinue).Count
+        & robocopy.exe $share $dest 'hr-*.db' /XC /XN /XO /R:2 /W:5 /NP /NJH /NJS /NDL /NC /NS | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "Copying from $share failed (robocopy exit $LASTEXITCODE)" }
+        $copied = @(Get-ChildItem -LiteralPath $dest -Filter 'hr-*.db').Count - $before
+        $null = & $python (Join-Path $PSScriptRoot 'backup_db.py') prune
+        $v = (& $python (Join-Path $PSScriptRoot 'backup_db.py') verify) | ConvertFrom-Json
+        if (-not $v.ok) { throw "Newest copy here: $($v.problem)$($v.integrity)" }
+        if ($v.age_hours -gt 36) { throw "Newest copy here ($($v.file)) is $($v.age_hours) hours old: the NAS made no new backup" }
+        $line = 'OK   copied {0}, newest {1} ({2} h old, integrity ok), {3} kept' -f $copied, $v.file, $v.age_hours, $v.count
+        Add-Content -Path $plog -Value ('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Date), $line)
+        Write-Output $line
+    } catch {
+        $msg = $_.Exception.Message
+        Add-Content -Path $plog -Value ('{0:yyyy-MM-dd HH:mm:ss} FAIL {1}' -f (Get-Date), $msg)
+        Show-Toast 'Heavenly Restriction: NAS backup copy failed' $msg
+        throw "NAS backup copy failed: $msg"
+    }
 }
 
 function Invoke-Doctor {
@@ -446,6 +493,23 @@ switch ($Command) {
     }
     'backup' {
         Invoke-Backup 'manual'
+    }
+    'pull-nas' {
+        Invoke-NasPull
+    }
+    'install-pull' {
+        # Hourly at :20, as the current user (it uses the credential saved with cmdkey), with no
+        # window: conhost --headless hosts PowerShell invisibly.
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $arg = "--headless `"$ps`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" pull-nas"
+        $taskAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $arg -WorkingDirectory $repo
+        $hourly = New-ScheduledTaskTrigger -Once -At ((Get-Date).Date.AddMinutes(20)) -RepetitionInterval (New-TimeSpan -Hours 1)
+        $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable `
+            -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $PullTaskName -Action $taskAction -Trigger $hourly -Settings $settings `
+            -Principal $principal -Description 'Heavenly Restriction: copy new NAS backups into HR_BACKUP_DIR.' -Force | Out-Null
+        Write-Output "Installed '$PullTaskName' (hourly at :20). Log: $(Join-Path $home_ 'logs\nas-pull.log')"
     }
     'migrate' {
         # Back up off-machine first (refuses to migrate without a backup), then migrate with the

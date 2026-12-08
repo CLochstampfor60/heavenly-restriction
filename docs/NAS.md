@@ -30,7 +30,24 @@ refused), backs up the database first, builds the image with the commit stamped 
 the server reports the new build.
 
 Backups use SQLite's online backup and pass `PRAGMA integrity_check` before they are kept. The
-newest backup of each of the last 14 days and of each of the last 8 weeks is kept.
+newest backup of each of the last 14 days and of each of the last 8 weeks is kept. A daily cron
+entry runs `hr backup daily`.
+
+## Copies off the NAS
+
+The backup folder is an SMB share, private, with one read-only user (LAN only). Backups are
+readable by group `users`, so that user can copy them. On the Windows workstation:
+
+```powershell
+.\scripts\windows\server.ps1 install-pull   # hourly task, no window, no admin
+.\scripts\windows\server.ps1 pull-nas       # run it once now
+```
+
+It copies only new files into `HR_BACKUP_DIR` (a folder a sync client copies off the machine),
+never deletes anything on the NAS, then applies the same retention and checks the newest copy's
+integrity. A failure is logged to `%LOCALAPPDATA%\HeavenlyRestriction\logs\nas-pull.log` and
+shown as a Windows notification; `server.ps1 doctor` fails once the newest copy is over 36 hours
+old. Set `HR_NAS_BACKUP_SHARE` in `.env` and save the share user's password with `cmdkey`.
 
 ## Serving
 

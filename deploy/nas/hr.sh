@@ -97,9 +97,14 @@ cmd_backup() {
     { rm -rf "$tmp"; die "The snapshot failed."; }
   result=$(sqlite3 -init /dev/null -readonly "$tmp/snap.db" "PRAGMA integrity_check;" 2>&1 | head -1)
   [[ $result == ok ]] || { rm -rf "$tmp"; die "The snapshot failed its integrity check: $result"; }
-  cp "$tmp/snap.db" "$HR_BACKUP_DIR/.$name.partial" && mv -f "$HR_BACKUP_DIR/.$name.partial" "$HR_BACKUP_DIR/$name" ||
+  cp "$tmp/snap.db" "$HR_BACKUP_DIR/.$name.partial" &&
+    chgrp users "$HR_BACKUP_DIR/.$name.partial" && chmod 640 "$HR_BACKUP_DIR/.$name.partial" &&
+    mv -f "$HR_BACKUP_DIR/.$name.partial" "$HR_BACKUP_DIR/$name" ||
     { rm -rf "$tmp"; die "Could not write to $HR_BACKUP_DIR."; }
   rm -rf "$tmp"
+  # Readable (not writable) by group users, so the backup share's read-only user can copy them
+  # off the NAS; older backups too.
+  chgrp users "$HR_BACKUP_DIR" "$HR_BACKUP_DIR"/hr-*.db && chmod 750 "$HR_BACKUP_DIR" && chmod 640 "$HR_BACKUP_DIR"/hr-*.db
   prune
   say "Backed up: $name"
 }
